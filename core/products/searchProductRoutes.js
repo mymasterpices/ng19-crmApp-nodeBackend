@@ -2,6 +2,8 @@ const express = require("express");
 const router = express.Router();
 const Product = require("./searchProductSchema");
 
+const axios = require("axios");
+
 const viewerReadOnly = require("../../middleware/viewerReadOnly");
 
 const multer = require("multer");
@@ -11,6 +13,7 @@ const path = require("path");
 
 // Ensure uploads folder exists
 const uploadFolder = path.join(__dirname, "../uploads/csv");
+
 if (!fs.existsSync(uploadFolder)) {
   fs.mkdirSync(uploadFolder, { recursive: true });
 }
@@ -297,6 +300,66 @@ router.get("/", async (req, res) => {
   } catch (error) {
     console.error(error);
     res.status(500).json({ message: "Something went wrong!" });
+  }
+});
+
+// ---------------------- GATI EXTERNAL API (ERP) ----------------------
+const gati = require("../../services/gati.service");
+
+function gatiError(res, error) {
+  console.error("Gati API request failed:", {
+    message: error.message,
+    status: error.response?.status,
+  });
+  if (error.code === "GATI_CONFIG") {
+    return res.status(500).json({ message: error.message });
+  }
+  // Internal logs only. Never expose the upstream response or the token.
+  return res.status(502).json({
+    message: "Unable to retrieve products from external provider",
+  });
+}
+
+// Filter options (categories, collections, ...)
+router.get("/gati/filters", async (req, res) => {
+  try {
+    await gati.ensureFresh();
+    res.status(200).json(gati.getFilters());
+  } catch (e) {
+    gatiError(res, e);
+  }
+});
+
+// Force a refresh from the ERP (protect this with your admin middleware)
+router.post("/gati/refresh", async (req, res) => {
+  try {
+    await gati.ensureFresh({ force: true });
+    res.status(200).json({ message: "Refreshed" });
+  } catch (e) {
+    gatiError(res, e);
+  }
+});
+
+// One jewel by code
+router.get("/gati/:code", async (req, res) => {
+  try {
+    await gati.ensureFresh();
+    const p = await gati.getByCode(req.params.code);
+    res.status(200).json({ status: true, data: p ? [p] : [] });
+  } catch (e) {
+    gatiError(res, e);
+  }
+});
+
+// Paged + filtered list
+// ?page=1&limit=20&category=&sub_category=&collection=&stone_type=&make=&avail=store|all
+//  &goldWt=5-10&diaWt=0.5-1&priceMin=&priceMax=&cNoMin=&cNoMax=&sort=best|price_asc|price_desc|new|wt
+router.get("/gati", async (req, res) => {
+  try {
+    await gati.ensureFresh();
+    res.status(200).json(gati.query(req.query));
+  } catch (e) {
+    gatiError(res, e);
   }
 });
 
