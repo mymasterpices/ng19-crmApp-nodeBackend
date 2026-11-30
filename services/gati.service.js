@@ -3,7 +3,12 @@ const axios = require("axios");
 
 const CACHE_TTL_MS = Number(process.env.GATI_CACHE_TTL_MS) || 5 * 60 * 1000;
 const ERP_TIMEOUT_MS = Number(process.env.GATI_TIMEOUT_MS) || 120000;
+
 const GST_RATE = 0.03;
+const GOLD_DEFAULT_MAKING_PCT =
+  Number(process.env.GOLD_DEFAULT_MAKING_PCT) || 15; // % of material value
+const DIAMOND_MAKING_PER_GRAM =
+  Number(process.env.DIAMOND_MAKING_PER_GRAM) || 2500; // ₹ per net gram
 
 class GatiConfigError extends Error {
   constructor() {
@@ -77,33 +82,66 @@ async function fetchErp(extraHeaders = {}) {
 }
 
 // ------------------------------------------------------------ KEY MAPPING
-// ERP key  ->  key used by the frontend.  Edit here if a mapping is wrong.
+// Every ERP field is passed through unchanged (...r). On top of that we add
+// the alias keys the frontend uses, and override only the making fields.
 function buildRow(lines) {
   lines.sort((a, b) => num(a.line_no) - num(b.line_no));
   const r = lines[0];
 
+  // ---- Diamond rows (keys for both the listing page and the details page)
   const diamonds = lines
     .filter((l) => num(l.diamond_weight) > 0 || num(l.diamond_amount) > 0)
-    .map((l) => ({
-      diamond_weight: num(l.diamond_weight),
-      diamond_amount: num(l.diamond_amount),
-      diamond_pieces: num(l.diamond_pieces),
-      diamond_rate: num(l.diamond_rate_selling),
-      shape: str(l.diamond_shape),
-      size: str(l.diamond_size),
-      colour: str(l.diamond_colour),
-      clarity: str(l.diamond_clarity),
-    }));
+    .map((l) => {
+      const wt = num(l.diamond_weight);
+      const amt = num(l.diamond_amount);
+      const pcs = num(l.diamond_pieces);
+      const rate = num(l.diamond_rate_selling);
+      return {
+        // used by the listing page
+        diamond_weight: wt,
+        diamond_amount: amt,
+        diamond_pieces: pcs,
+        diamond_rate: rate,
+        shape: str(l.diamond_shape),
+        size: str(l.diamond_size),
+        colour: str(l.diamond_colour),
+        clarity: str(l.diamond_clarity),
+        // used by the details page
+        dia_wt: wt,
+        dia_amt: amt,
+        diamond_pcs: pcs,
+        dia_rate: rate,
+        dia_size: [str(l.diamond_size), str(l.diamond_shape)]
+          .filter(Boolean)
+          .join(" | "),
+        diamond_colour: str(l.diamond_colour),
+        diamond_clarity: str(l.diamond_clarity),
+        quality_code: str(l.quality_code),
+      };
+    });
 
+  // ---- Colour-stone rows (keys for both pages)
   const stones = lines
     .filter((l) => num(l.stone_weight) > 0 || num(l.stone_sale_amount) > 0)
-    .map((l) => ({
-      stone_type: str(l.stone_type),
-      stone_pieces: num(l.stone_pieces),
-      stone_weight: num(l.stone_weight),
-      stone_sale_rate: num(l.stone_sale_rate),
-      stone_sale_amount: num(l.stone_sale_amount),
-    }));
+    .map((l) => {
+      const wt = num(l.stone_weight);
+      const amt = num(l.stone_sale_amount);
+      const pcs = num(l.stone_pieces);
+      const rate = num(l.stone_sale_rate);
+      return {
+        // used by the listing page
+        stone_type: str(l.stone_type),
+        stone_pieces: pcs,
+        stone_weight: wt,
+        stone_sale_rate: rate,
+        stone_sale_amount: amt,
+        // used by the details page
+        stone_wt: wt,
+        stone_amt: amt,
+        stone_pcs: pcs,
+        stone_rate: rate,
+      };
+    });
 
   const category = str(r.product_category);
   const sub = str(r.subcategory);
@@ -129,41 +167,47 @@ function buildRow(lines) {
         ? Math.round((num(r.purity) / 100) * 24)
         : null;
 
-  // ERP gives making_amount already worked out; only pass a % when no amount exists.
-  const makingAmt = num(r.making_amount);
-  const makingPct = makingAmt > 0 ? 0 : num(r.making_charge);
+  // ---- Making charge rules (the only values changed from the ERP) ----
+  const erpMakingAmt = num(r.making_amount);
+  const erpMakingPct = num(r.making_charge);
+  let makingAmt;
+  let makingPct;
+
+  if (diamonds.length > 0) {
+    // Diamond (and Polki) piece: making = net weight × 2500
+    makingAmt =
+      Math.round(num(r.net_weight) * DIAMOND_MAKING_PER_GRAM * 100) / 100;
+    makingPct = 0;
+  } else if (erpMakingAmt <= 0 && erpMakingPct <= 0) {
+    // Gold piece with no making in the ERP: default 15%
+    makingAmt = 0;
+    makingPct = GOLD_DEFAULT_MAKING_PCT;
+  } else {
+    // Gold piece that already has making in the ERP: keep it
+    makingAmt = erpMakingAmt;
+    makingPct = erpMakingAmt > 0 ? 0 : erpMakingPct;
+  }
 
   const cert = str(r.certification);
   const status = itemStatus(r.status);
 
   const p = {
+    // ---- 1. Everything the ERP sent, unchanged
+    ...r,
+
+    // ---- 2. Frontend alias keys (added on top)
     jewel_code: str(r.jewel_code).toUpperCase(),
-    style_code: str(r.style_code),
-    item_code: str(r.item_code),
-    product_category: category,
     sub_category: sub,
     subcategory: sub, // the list view uses this spelling
-    gender: str(r.gender),
-    collection: str(r.collection),
-    brand: str(r.brand),
     vendor: str(r.brand),
-    occasion: str(r.occasion),
 
-    purity: num(r.purity) || null,
-    quality_code: str(r.quality_code),
     material,
     metal: str(r.metal_colour),
-    metal_colour: str(r.metal_colour),
 
-    gross_weight: num(r.gross_weight),
     gross_wt: num(r.gross_weight),
-    net_weight: num(r.net_weight),
     net_wt: num(r.net_weight),
 
-    metal_amount: num(r.metal_amount),
     metal_amt: num(r.metal_amount),
-    making_charge: makingPct,
-    making_amt: makingAmt,
 
     diamonds,
     stones,
@@ -172,32 +216,30 @@ function buildRow(lines) {
       .filter(Boolean)
       .join(" "),
     certificate: /^(no|none|n|false|yes|y|true)?$/i.test(cert) ? "" : cert,
-    certificate_no: str(r.certificate_no),
 
     make_type: make, // Diamond | Polki | Gemstone | Gold (frontend filter)
     making_type: str(r.make_type), // ERP value, e.g. HANDMADE
-    status: str(r.status),
     item_status: status,
 
-    // ★ ERP has no C. No. – see "questions" below.
+    // ★ ERP has no C. No. – still waiting on which field holds it.
     c_no: num(r.c_no) || null,
-
-    product_mrp: num(r.product_mrp),
-    hsn_no: str(r.hsn_no),
-    bag_no: str(r.bag_no),
     added_on: r.make_date || null,
-    age: num(r.age),
+
+    // ---- 3. Making fields: the only values changed from the ERP
+    making_charge: makingPct, // % of (metal + diamonds + stones); 0 when a fixed amount is used
+    making_amount: makingAmt, // same as making_amt, keeps the ERP key name
+    making_amt: makingAmt, // fixed amount (₹), key used by the frontend
   };
 
   // ---- values used only for server-side filter / sort (same maths as frontend)
-  const material$ =
+  const materialValue =
     p.metal_amt +
     sum(diamonds, "diamond_amount") +
     sum(stones, "stone_sale_amount");
-  const making$ = p.making_charge
-    ? (material$ * p.making_charge) / 100
+  const makingValue = p.making_charge
+    ? (materialValue * p.making_charge) / 100
     : p.making_amt;
-  const price = (material$ + making$) * (1 + GST_RATE);
+  const price = (materialValue + makingValue) * (1 + GST_RATE);
 
   const isPolkiRow = (d) =>
     /polki/.test(lc(`${d.shape} ${d.size} ${d.colour} ${d.clarity}`));
