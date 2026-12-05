@@ -1,6 +1,8 @@
 const express = require("express");
 const path = require("path");
 const cors = require("cors");
+// use helemt
+const helmet = require("helmet");
 const fs = require("fs");
 const dotenv = require("dotenv");
 
@@ -16,7 +18,11 @@ const viewerReadOnly = require("./middleware/viewerReadOnly");
 
 // 2. App setup
 const app = express();
-const port = process.env.PORT || 3000;
+
+// Enable Helmet security
+app.use(helmet({ contentSecurityPolicy: false })); // CSP is handled by Angular's index.html meta tag
+
+const port = process.env.PORT || 5200;
 
 // Single uploads directory (env override supported), created if missing
 const uploadsDir = process.env.UPLOADS_DIR || path.join(__dirname, "uploads");
@@ -38,6 +44,7 @@ app.use(
     },
   }),
 );
+
 app.use("/uploads", express.static(uploadsDir));
 
 // 4. Database connection
