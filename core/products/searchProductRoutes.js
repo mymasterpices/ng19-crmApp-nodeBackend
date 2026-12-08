@@ -1,6 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const Product = require("./searchProductSchema");
+const { google } = require("googleapis");
 
 const axios = require("axios");
 
@@ -11,9 +12,23 @@ const csv = require("csv-parser");
 const fs = require("fs");
 const path = require("path");
 
+const auth = new google.auth.GoogleAuth({
+  credentials: {
+    client_email: process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL,
+    private_key: process.env.GOOGLE_PRIVATE_KEY?.replace(/\\n/g, "\n"),
+  },
+  scopes: ["https://www.googleapis.com/auth/spreadsheets"],
+});
+
+const sheets = google.sheets({
+  version: "v4",
+  auth,
+});
+const spreadsheetId = process.env.GOOGLE_SHEET_ID;
+const SHEET_NAME = "SaveforLater";
+
 // Ensure uploads folder exists
 const uploadFolder = path.join(__dirname, "../uploads/csv");
-
 if (!fs.existsSync(uploadFolder)) {
   fs.mkdirSync(uploadFolder, { recursive: true });
 }
@@ -360,6 +375,193 @@ router.get("/gati", async (req, res) => {
     res.status(200).json(gati.query(req.query));
   } catch (e) {
     gatiError(res, e);
+  }
+});
+
+// SAVE FOR LATER, SAVE DATA TO GOOGLE SHEET
+// Save invoice draft to Google Sheets
+router.post("/save-for-later", async (req, res) => {
+  try {
+    const draft = req.body.draft;
+
+    // 1. Validate invoice draft
+    if (!draft || typeof draft !== "object") {
+      return res.status(400).json({
+        success: false,
+        message: "Invoice draft is required.",
+      });
+    }
+
+    if (!Array.isArray(draft.items) || draft.items.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Invoice draft must contain at least one product.",
+      });
+    }
+
+    const spreadsheetId = process.env.GOOGLE_SHEET_ID;
+    const sheetName = "SaveforLater";
+
+    if (!spreadsheetId) {
+      throw new Error("GOOGLE_SHEET_ID is missing.");
+    }
+
+    // 2. Define Google Sheet column headings
+    const headers = [
+      "Saved At",
+      "Draft Created At",
+      "Cart Value Before Discount",
+      "Discount Amount",
+      "Discount Percent",
+      "Taxable Value",
+      "GST Rate",
+      "GST Amount",
+      "Grand Total",
+
+      "Jewel Code",
+      "Product Category",
+      "Sub Category",
+      "Net Weight",
+      "Gross Weight",
+      "Purity",
+      "HSN Number",
+      "List Price",
+      "Value Before Discount",
+      "Piece Discount",
+      "Piece Discount Percent",
+      "Making Percent",
+      "Making Discount Percent",
+      "Making Effective Percent",
+      "Diamond Discount Percent",
+      "Stone Discount Percent",
+      "Taxable Product Value",
+      "Product GST Rate",
+      "Product GST Amount",
+      "Total Diamond Cost",
+      "Total Stone Cost",
+      "Product Price",
+    ];
+
+    const range = `'${sheetName}'!A1:AE1`;
+
+    // 3. Verify that the SaveforLater tab exists
+    const spreadsheet = await sheets.spreadsheets.get({
+      spreadsheetId,
+      fields: "sheets.properties",
+    });
+
+    const sheetExists = spreadsheet.data.sheets?.some(
+      (sheet) => sheet.properties?.title === sheetName,
+    );
+
+    if (!sheetExists) {
+      return res.status(400).json({
+        success: false,
+        message: `Google Sheet tab "${sheetName}" does not exist.`,
+      });
+    }
+
+    // 4. Check whether headings already exist
+    const headerResponse = await sheets.spreadsheets.values.get({
+      spreadsheetId,
+      range,
+    });
+
+    const existingHeaders = headerResponse.data.values?.[0] || [];
+
+    if (existingHeaders.length === 0) {
+      // Add headings if the sheet is empty
+      await sheets.spreadsheets.values.update({
+        spreadsheetId,
+        range,
+        valueInputOption: "RAW",
+        requestBody: {
+          values: [headers],
+        },
+      });
+    } else {
+      // Prevent writing data under incorrect column headings
+      const headersMatch =
+        headers.length === existingHeaders.length &&
+        headers.every((header, index) => header === existingHeaders[index]);
+
+      if (!headersMatch) {
+        return res.status(409).json({
+          success: false,
+          message:
+            "Existing Google Sheet headers do not match the expected format. Please check the SaveforLater tab.",
+        });
+      }
+    }
+
+    // 5. Prepare invoice-level information
+    const savedAt = new Date().toISOString();
+
+    // 6. Convert each product into one spreadsheet row
+    const rows = draft.items.map((item) => [
+      // Invoice-level fields
+      savedAt,
+      draft.createdAt ?? "",
+      draft.cart_value_before_discount ?? "",
+      draft.discount_amount ?? "",
+      draft.discount_percent ?? "",
+      draft.taxable_value ?? "",
+      draft.gst_rate ?? "",
+      draft.gst_amount ?? "",
+      draft.total ?? "",
+
+      // Product-level fields
+      item.jewel_code ?? "",
+      item.product_category ?? "",
+      item.sub_category ?? "",
+      item.net_wt ?? "",
+      item.gross_weight ?? "",
+      item.purity ?? "",
+      item.hsn_no ?? "",
+      item.list_price ?? "",
+      item.value_before_discount ?? "",
+      item.piece_discount ?? "",
+      item.piece_discount_percent ?? "",
+      item.making_percent ?? "",
+      item.making_discount_percent ?? "",
+      item.making_effective_percent ?? "",
+      item.diamond_discount_percent ?? "",
+      item.stone_discount_percent ?? "",
+      item.taxable_value ?? "",
+      item.gst_rate ?? "",
+      item.gst_amount ?? "",
+      item.total_diamond_cost ?? "",
+      item.total_stone_cost ?? "",
+      item.price ?? "",
+    ]);
+
+    // 7. Append product rows to Google Sheets
+    const appendResponse = await sheets.spreadsheets.values.append({
+      spreadsheetId,
+      range: `'${sheetName}'!A:AE`,
+      valueInputOption: "RAW",
+      insertDataOption: "INSERT_ROWS",
+      requestBody: {
+        values: rows,
+      },
+    });
+
+    // 8. Send success response
+    return res.status(200).json({
+      success: true,
+      message: "Invoice draft saved successfully.",
+      totalSaved: rows.length,
+      spreadsheetUpdatedRange:
+        appendResponse.data.updates?.updatedRange || null,
+    });
+  } catch (error) {
+    console.error("Save for Later Google Sheets Error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to save invoice draft to Google Sheets.",
+      error: error.message,
+    });
   }
 });
 
