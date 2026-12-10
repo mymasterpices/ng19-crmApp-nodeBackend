@@ -3,9 +3,8 @@ const router = express.Router();
 const Product = require("./searchProductSchema");
 const { google } = require("googleapis");
 
-const axios = require("axios");
-
 const viewerReadOnly = require("../../middleware/viewerReadOnly");
+const SaveForLater = require("../saveforlater/saveforlater.model");
 
 const multer = require("multer");
 const csv = require("csv-parser");
@@ -379,7 +378,10 @@ router.get("/gati", async (req, res) => {
 });
 
 // SAVE FOR LATER, SAVE DATA TO GOOGLE SHEET
-// Save invoice draft to Google Sheets
+// Add at the top of your routes file (adjust the path to where you put the model):
+// const SaveForLater = require("../models/SaveForLater.model");
+
+// Save invoice draft to the database (saveforlater) and Google Sheets
 router.post("/save-for-later", async (req, res) => {
   try {
     const draft = req.body.draft;
@@ -399,6 +401,46 @@ router.post("/save-for-later", async (req, res) => {
       });
     }
 
+    // Customer details (optional: empty when "Save for later" is used without the form)
+    const customer =
+      draft.customer && typeof draft.customer === "object"
+        ? draft.customer
+        : {};
+
+    const customerName = String(customer.name ?? "").trim();
+    const customerContact = String(customer.contact_number ?? "").trim();
+    const customerAddress = String(customer.address ?? "").trim();
+
+    // 2. Save to the database (collection: saveforlater)
+    let savedDoc;
+    try {
+      savedDoc = await SaveForLater.create({
+        draftCreatedAt: draft.createdAt ? new Date(draft.createdAt) : null,
+        customer: {
+          name: customerName,
+          contact_number: customerContact,
+          address: customerAddress,
+        },
+        items: draft.items,
+        cart_value_before_discount: draft.cart_value_before_discount,
+        discount_amount: draft.discount_amount,
+        discount_percent: draft.discount_percent,
+        taxable_value: draft.taxable_value,
+        gst_rate: draft.gst_rate,
+        gst_amount: draft.gst_amount,
+        total: draft.total,
+      });
+    } catch (dbError) {
+      console.error("Save for Later DB Error:", dbError);
+
+      return res.status(dbError.name === "ValidationError" ? 400 : 500).json({
+        success: false,
+        message: "Failed to save invoice draft to the database.",
+        error: dbError.message,
+      });
+    }
+
+    // 3. Save to Google Sheets
     const spreadsheetId = process.env.GOOGLE_SHEET_ID;
     const sheetName = "SaveforLater";
 
@@ -406,7 +448,7 @@ router.post("/save-for-later", async (req, res) => {
       throw new Error("GOOGLE_SHEET_ID is missing.");
     }
 
-    // 2. Define Google Sheet column headings
+    // Define Google Sheet column headings
     const headers = [
       "Saved At",
       "Draft Created At",
@@ -440,11 +482,21 @@ router.post("/save-for-later", async (req, res) => {
       "Total Diamond Cost",
       "Total Stone Cost",
       "Product Price",
+
+      // Customer details
+      "Customer Name",
+      "Contact Number",
+      "Address",
     ];
 
-    const range = `'${sheetName}'!A1:AE1`;
+    // Headings before the customer columns were added (A:AE = 31 columns)
+    const LEGACY_HEADER_COUNT = 31;
+    const legacyHeaders = headers.slice(0, LEGACY_HEADER_COUNT);
 
-    // 3. Verify that the SaveforLater tab exists
+    // 34 columns = A:AH
+    const range = `'${sheetName}'!A1:AH1`;
+
+    // Verify that the SaveforLater tab exists
     const spreadsheet = await sheets.spreadsheets.get({
       spreadsheetId,
       fields: "sheets.properties",
@@ -458,10 +510,12 @@ router.post("/save-for-later", async (req, res) => {
       return res.status(400).json({
         success: false,
         message: `Google Sheet tab "${sheetName}" does not exist.`,
+        savedToDatabase: true,
+        id: savedDoc._id,
       });
     }
 
-    // 4. Check whether headings already exist
+    // Check whether headings already exist
     const headerResponse = await sheets.spreadsheets.values.get({
       spreadsheetId,
       range,
@@ -469,35 +523,40 @@ router.post("/save-for-later", async (req, res) => {
 
     const existingHeaders = headerResponse.data.values?.[0] || [];
 
+    const sameHeaders = (a, b) =>
+      a.length === b.length && a.every((header, index) => header === b[index]);
+
     if (existingHeaders.length === 0) {
-      // Add headings if the sheet is empty
       await sheets.spreadsheets.values.update({
         spreadsheetId,
         range,
         valueInputOption: "RAW",
-        requestBody: {
-          values: [headers],
-        },
+        requestBody: { values: [headers] },
+      });
+    } else if (sameHeaders(headers, existingHeaders)) {
+      // Headings are already up to date
+    } else if (sameHeaders(legacyHeaders, existingHeaders)) {
+      // Sheet still has the old 31 headings: add the 3 customer headings
+      await sheets.spreadsheets.values.update({
+        spreadsheetId,
+        range,
+        valueInputOption: "RAW",
+        requestBody: { values: [headers] },
       });
     } else {
-      // Prevent writing data under incorrect column headings
-      const headersMatch =
-        headers.length === existingHeaders.length &&
-        headers.every((header, index) => header === existingHeaders[index]);
-
-      if (!headersMatch) {
-        return res.status(409).json({
-          success: false,
-          message:
-            "Existing Google Sheet headers do not match the expected format. Please check the SaveforLater tab.",
-        });
-      }
+      return res.status(409).json({
+        success: false,
+        message:
+          "Existing Google Sheet headers do not match the expected format. Please check the SaveforLater tab.",
+        savedToDatabase: true,
+        id: savedDoc._id,
+      });
     }
 
-    // 5. Prepare invoice-level information
-    const savedAt = new Date().toISOString();
+    // Use the same timestamp as the database record
+    const savedAt = savedDoc.createdAt.toISOString();
 
-    // 6. Convert each product into one spreadsheet row
+    // Convert each product into one spreadsheet row
     const rows = draft.items.map((item) => [
       // Invoice-level fields
       savedAt,
@@ -533,33 +592,43 @@ router.post("/save-for-later", async (req, res) => {
       item.total_diamond_cost ?? "",
       item.total_stone_cost ?? "",
       item.price ?? "",
+
+      // Customer fields (same on every row of this invoice)
+      customerName,
+      customerContact,
+      customerAddress,
     ]);
 
-    // 7. Append product rows to Google Sheets
+    // Append product rows to Google Sheets
     const appendResponse = await sheets.spreadsheets.values.append({
       spreadsheetId,
-      range: `'${sheetName}'!A:AE`,
+      range: `'${sheetName}'!A:AH`,
       valueInputOption: "RAW",
       insertDataOption: "INSERT_ROWS",
-      requestBody: {
-        values: rows,
-      },
+      requestBody: { values: rows },
     });
 
-    // 8. Send success response
+    // Mark the database record as synced to Google Sheets
+    await SaveForLater.updateOne(
+      { _id: savedDoc._id },
+      { $set: { sheetSynced: true } },
+    );
+
+    // 4. Send success response
     return res.status(200).json({
       success: true,
       message: "Invoice draft saved successfully.",
+      id: savedDoc._id,
       totalSaved: rows.length,
       spreadsheetUpdatedRange:
         appendResponse.data.updates?.updatedRange || null,
     });
   } catch (error) {
-    console.error("Save for Later Google Sheets Error:", error);
+    console.error("Save for Later Error:", error);
 
     return res.status(500).json({
       success: false,
-      message: "Failed to save invoice draft to Google Sheets.",
+      message: "Failed to save invoice draft.",
       error: error.message,
     });
   }
