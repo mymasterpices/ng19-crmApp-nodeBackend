@@ -377,11 +377,11 @@ router.get("/gati", async (req, res) => {
   }
 });
 
-// SAVE FOR LATER, SAVE DATA TO GOOGLE SHEET
-// Add at the top of your routes file (adjust the path to where you put the model):
-// const SaveForLater = require("../models/SaveForLater.model");
+// SAVE FOR LATER, SAVE DATA TO DATABASE + GOOGLE SHEET
+// Requires at the top of the routes file:
+//   const SaveForLater = require("../saveforlater/saveforlater.model");
+//   const sheets = google.sheets({ version: "v4", auth });
 
-// Save invoice draft to the database (saveforlater) and Google Sheets
 router.post("/save-for-later", async (req, res) => {
   try {
     const draft = req.body.draft;
@@ -410,6 +410,18 @@ router.post("/save-for-later", async (req, res) => {
     const customerName = String(customer.name ?? "").trim();
     const customerContact = String(customer.contact_number ?? "").trim();
     const customerAddress = String(customer.address ?? "").trim();
+    const customerPan = String(customer.pan ?? "")
+      .trim()
+      .toUpperCase();
+
+    // Empty / invalid dates are stored as null instead of "Invalid Date"
+    const toDate = (v) => {
+      if (!v) return null;
+      const d = new Date(v);
+      return Number.isNaN(d.getTime()) ? null : d;
+    };
+    const customerDob = toDate(customer.dob);
+    const customerAnniversary = toDate(customer.anniversary);
 
     // 2. Save to the database (collection: saveforlater)
     let savedDoc;
@@ -418,8 +430,11 @@ router.post("/save-for-later", async (req, res) => {
         draftCreatedAt: draft.createdAt ? new Date(draft.createdAt) : null,
         customer: {
           name: customerName,
-          contact_number: customerContact,
+          mobile: customerContact, // schema field is "mobile"
           address: customerAddress,
+          dob: customerDob,
+          anniversary: customerAnniversary,
+          pan: customerPan,
         },
         items: draft.items,
         cart_value_before_discount: draft.cart_value_before_discount,
@@ -448,7 +463,7 @@ router.post("/save-for-later", async (req, res) => {
       throw new Error("GOOGLE_SHEET_ID is missing.");
     }
 
-    // Define Google Sheet column headings
+    // Define Google Sheet column headings (37 columns = A:AK)
     const headers = [
       "Saved At",
       "Draft Created At",
@@ -487,14 +502,19 @@ router.post("/save-for-later", async (req, res) => {
       "Customer Name",
       "Contact Number",
       "Address",
+      "Date of Birth",
+      "Anniversary",
+      "PAN",
     ];
 
-    // Headings before the customer columns were added (A:AE = 31 columns)
-    const LEGACY_HEADER_COUNT = 31;
-    const legacyHeaders = headers.slice(0, LEGACY_HEADER_COUNT);
+    // Older sheet layouts that can be upgraded in place
+    const LEGACY_COUNT_31 = 31; // before customer columns
+    const LEGACY_COUNT_34 = 34; // customer name / contact / address only
+    const legacyHeaders31 = headers.slice(0, LEGACY_COUNT_31);
+    const legacyHeaders34 = headers.slice(0, LEGACY_COUNT_34);
 
-    // 34 columns = A:AH
-    const range = `'${sheetName}'!A1:AH1`;
+    // 37 columns = A:AK
+    const range = `'${sheetName}'!A1:AK1`;
 
     // Verify that the SaveforLater tab exists
     const spreadsheet = await sheets.spreadsheets.get({
@@ -502,16 +522,35 @@ router.post("/save-for-later", async (req, res) => {
       fields: "sheets.properties",
     });
 
-    const sheetExists = spreadsheet.data.sheets?.some(
+    const sheetProps = spreadsheet.data.sheets?.find(
       (sheet) => sheet.properties?.title === sheetName,
-    );
+    )?.properties;
 
-    if (!sheetExists) {
+    if (!sheetProps) {
       return res.status(400).json({
         success: false,
         message: `Google Sheet tab "${sheetName}" does not exist.`,
         savedToDatabase: true,
         id: savedDoc._id,
+      });
+    }
+
+    // Make sure the tab has enough columns (a 34-column tab cannot hold 37)
+    const currentColumns = sheetProps.gridProperties?.columnCount ?? 0;
+    if (currentColumns < headers.length) {
+      await sheets.spreadsheets.batchUpdate({
+        spreadsheetId,
+        requestBody: {
+          requests: [
+            {
+              appendDimension: {
+                sheetId: sheetProps.sheetId,
+                dimension: "COLUMNS",
+                length: headers.length - currentColumns,
+              },
+            },
+          ],
+        },
       });
     }
 
@@ -535,8 +574,11 @@ router.post("/save-for-later", async (req, res) => {
       });
     } else if (sameHeaders(headers, existingHeaders)) {
       // Headings are already up to date
-    } else if (sameHeaders(legacyHeaders, existingHeaders)) {
-      // Sheet still has the old 31 headings: add the 3 customer headings
+    } else if (
+      sameHeaders(legacyHeaders31, existingHeaders) ||
+      sameHeaders(legacyHeaders34, existingHeaders)
+    ) {
+      // Old layout: write the full 37 headings
       await sheets.spreadsheets.values.update({
         spreadsheetId,
         range,
@@ -555,6 +597,9 @@ router.post("/save-for-later", async (req, res) => {
 
     // Use the same timestamp as the database record
     const savedAt = savedDoc.createdAt.toISOString();
+
+    // "YYYY-MM-DD" for the sheet (blank when not provided)
+    const toSheetDate = (d) => (d ? d.toISOString().slice(0, 10) : "");
 
     // Convert each product into one spreadsheet row
     const rows = draft.items.map((item) => [
@@ -597,12 +642,15 @@ router.post("/save-for-later", async (req, res) => {
       customerName,
       customerContact,
       customerAddress,
+      toSheetDate(customerDob),
+      toSheetDate(customerAnniversary),
+      customerPan,
     ]);
 
     // Append product rows to Google Sheets
     const appendResponse = await sheets.spreadsheets.values.append({
       spreadsheetId,
-      range: `'${sheetName}'!A:AH`,
+      range: `'${sheetName}'!A:AK`,
       valueInputOption: "RAW",
       insertDataOption: "INSERT_ROWS",
       requestBody: { values: rows },

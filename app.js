@@ -30,6 +30,19 @@ fs.mkdirSync(uploadsDir, { recursive: true });
 
 // 3. Middleware
 app.use(cors());
+
+// WhatsApp: must come BEFORE express.json so the webhook gets the raw body
+const {
+  sendRouter: WhatsAppSendRoutes,
+  webhookRouter: WhatsAppWebhookRoutes,
+} = require("./routes/whatsapp.routes");
+
+app.use(
+  "/api/whatsapp/webhook",
+  express.raw({ type: "application/json" }),
+  WhatsAppWebhookRoutes, // public, no verifyToken (Meta calls it)
+);
+
 // 1mb: the desk's bulk sync can send up to 200 enquiries in one call
 app.use(express.json({ limit: "1mb" }));
 
@@ -91,6 +104,8 @@ app.use("/api/targets", verifyToken, viewerReadOnly, salestargetRoutes);
 app.use("/api/image-search", verifyToken, viewerReadOnly, imageSearchRoutes);
 app.use("/api/ai-chat", verifyToken, viewerReadOnly, AIChatRoutes);
 app.use("/api/desk", verifyToken, viewerReadOnly, DeskRoutes);
+
+app.use("/api/whatsapp", verifyToken, viewerReadOnly, WhatsAppSendRoutes);
 
 app.use("/api/feedback", FeedbackRoutes);
 

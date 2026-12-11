@@ -1,5 +1,8 @@
 const mongoose = require("mongoose");
 
+const MOBILE_REGEX = /^[6-9]\d{9}$/;
+const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+
 // One product in the saved cart
 const itemSchema = new mongoose.Schema(
   {
@@ -35,11 +38,29 @@ const itemSchema = new mongoose.Schema(
 // Customer details (all optional, "Save for later" can be used without the form)
 const customerSchema = new mongoose.Schema(
   {
-    name: { type: String, trim: true, default: "" },
-    contact_number: { type: String, trim: true, default: "" },
-    address: { type: String, trim: true, default: "" },
+    mobile: {
+      type: String,
+      required: [true, "Mobile number is required"],
+      trim: true,
+      match: [MOBILE_REGEX, "Enter a valid 10-digit mobile number"],
+      index: true,
+    },
+    name: { type: String, trim: true, maxlength: 100 },
+    address: { type: String, trim: true, maxlength: 500 },
+    dob: { type: Date, default: null },
+    anniversary: { type: Date, default: null },
+    pan: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: "",
+      validate: {
+        validator: (v) => !v || PAN_REGEX.test(v),
+        message: "PAN must look like ABCDE1234F",
+      },
+    },
   },
-  { _id: false },
+  { timestamps: true },
 );
 
 const saveforlaterSchema = new mongoose.Schema(
