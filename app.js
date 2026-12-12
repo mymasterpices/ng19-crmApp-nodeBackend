@@ -6,12 +6,11 @@ const helmet = require("helmet");
 const fs = require("fs");
 const dotenv = require("dotenv");
 
-// 1. Environment
+// 1. Environment (single .env file)
 const isProd = process.env.NODE_ENV === "production";
-const envFile = isProd ? ".env" : ".env.local";
 
-dotenv.config({ path: path.resolve(__dirname, envFile) });
-console.log(`Environment loaded: ${envFile}`);
+dotenv.config({ path: path.resolve(__dirname, ".env") });
+console.log("Environment loaded: .env");
 
 const { verifyToken } = require("./middleware/jwt");
 const viewerReadOnly = require("./middleware/viewerReadOnly");

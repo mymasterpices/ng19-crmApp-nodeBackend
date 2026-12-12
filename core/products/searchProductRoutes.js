@@ -23,8 +23,13 @@ const sheets = google.sheets({
   version: "v4",
   auth,
 });
-const spreadsheetId = process.env.GOOGLE_SHEET_ID;
-const SHEET_NAME = "SaveforLater";
+// 3. Save to Google Sheets
+const spreadsheetId = process.env.FEEDBBACK_GOOGLE_SHEET_ID;
+const sheetName = "SaveforLater";
+
+if (!spreadsheetId) {
+  throw new Error("FEEDBBACK_GOOGLE_SHEET_ID is missing.");
+}
 
 // Ensure uploads folder exists
 const uploadFolder = path.join(__dirname, "../uploads/csv");
@@ -525,11 +530,11 @@ router.post("/save-for-later", async (req, res) => {
     }
 
     // 3. Save to Google Sheets
-    const spreadsheetId = process.env.GOOGLE_SHEET_ID;
+    const spreadsheetId = process.env.FEEDBBACK_GOOGLE_SHEET_ID;
     const sheetName = "SaveforLater";
 
     if (!spreadsheetId) {
-      throw new Error("GOOGLE_SHEET_ID is missing.");
+      throw new Error("FEEDBBACK_GOOGLE_SHEET_ID is missing.");
     }
 
     // Define Google Sheet column headings (37 columns = A:AK)
@@ -748,6 +753,49 @@ router.post("/save-for-later", async (req, res) => {
       message: "Failed to save invoice draft.",
       error: error.message,
     });
+  }
+});
+
+// GET /api/products/save-for-later/customer/:mobile
+// Latest saved customer details for this mobile number (used to auto-fill the cart form)
+router.get("/save-for-later/customer/:mobile", async (req, res) => {
+  try {
+    const mobile = String(req.params.mobile || "").replace(/\D/g, "");
+    if (mobile.length < 4 || mobile.length > 15) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Invalid mobile number." });
+    }
+
+    const doc = await SaveForLater.findOne({
+      "customer.mobile": mobile,
+      "customer.name": { $nin: ["", null] },
+    })
+      .sort({ createdAt: -1 })
+      .select("customer")
+      .lean();
+
+    if (!doc) return res.status(200).json({ success: true, customer: null });
+
+    const c = doc.customer || {};
+    const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : "");
+
+    return res.status(200).json({
+      success: true,
+      customer: {
+        name: c.name || "",
+        mobile: c.mobile || "",
+        address: c.address || "",
+        pan: c.pan || "",
+        dob: day(c.dob),
+        anniversary: day(c.anniversary),
+      },
+    });
+  } catch (error) {
+    console.error("Customer lookup error:", error);
+    return res
+      .status(500)
+      .json({ success: false, message: "Customer lookup failed." });
   }
 });
 
