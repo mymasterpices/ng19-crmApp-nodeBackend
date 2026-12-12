@@ -54,8 +54,13 @@ async function fetchErp(extraHeaders = {}) {
     headers: { AuthorizationToken: token, ...extraHeaders },
     timeout: ERP_TIMEOUT_MS,
   });
-  if (!Array.isArray(res.data?.data))
-    throw new Error("Unexpected ERP response shape");
+  if (!Array.isArray(res.data?.data)) {
+    const err = new Error("Unexpected ERP response shape");
+    err.code = "GATI_SHAPE";
+    // short copy of the ERP answer, for the server log only
+    err.erpBody = JSON.stringify(res.data ?? null).slice(0, 300);
+    throw err;
+  }
   return res.data.data;
 }
 
@@ -342,12 +347,46 @@ function getFilters() {
 }
 
 // Cache first. If the code is not cached, ask the ERP directly with the JewelCode header.
+// Returns null (= "not found") when the ERP has no data for the code,
+// and throws only for real failures (ERP down, timeout, config missing).
 async function getByCode(code) {
   const key = str(code).toUpperCase();
+  if (!key) return null;
+
   const hit = store.byCode.get(key);
   if (hit) return hit.p;
-  const lines = await fetchErp({ JewelCode: key });
-  return groupAndMap(lines)[0]?.p ?? null;
+
+  let lines;
+  try {
+    lines = await fetchErp({ JewelCode: key });
+  } catch (e) {
+    const status = e.response?.status;
+    // The ERP answers "no data" for an unknown code with an empty / different
+    // body or a 4xx status. That is "not found", not an outage.
+    if (e.code === "GATI_SHAPE" || status === 400 || status === 404) {
+      console.warn(`Gati: no data for ${key}`, {
+        status,
+        message: e.message,
+        erpBody: e.erpBody,
+      });
+      return null;
+    }
+    throw e;
+  }
+
+  // Keep only the lines of THIS jewel. If the ERP ignores the JewelCode
+  // header and sends the full list, [0] would be a different product.
+  const own = lines.filter((l) => str(l.jewel_code).toUpperCase() === key);
+  if (!own.length) {
+    console.warn(
+      `Gati: ${key} not in the ERP answer (${lines.length} lines returned)`,
+    );
+    return null;
+  }
+
+  const row = buildRow(own);
+  store.byCode.set(key, row); // next lookup is instant (cleared on refresh)
+  return row.p;
 }
 
 module.exports = {

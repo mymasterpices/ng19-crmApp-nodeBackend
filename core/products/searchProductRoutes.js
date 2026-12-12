@@ -355,13 +355,82 @@ router.post("/gati/refresh", async (req, res) => {
 });
 
 // One jewel by code
+// Searches Gati only:
+//  1. a failed cache refresh does not block the lookup (uses the cached list)
+//  2. tries the code as typed, trimmed and upper-case
+//  3. not in the cache → forces ONE fresh pull from Gati and tries again
+//     (throttled, so wrong codes cannot flood the ERP)
+//  4. Gati 404 → normal "not found" (empty list), not a 502
+let lastForcedRefresh = 0;
+const FORCED_REFRESH_GAP_MS = 60 * 1000;
+
 router.get("/gati/:code", async (req, res) => {
+  const raw = String(req.params.code ?? "");
+  const code = raw.trim();
+  if (!code) {
+    return res.status(400).json({ message: "jewel_code is required" });
+  }
+
+  const variants = [...new Set([code, code.toUpperCase(), raw])];
+
+  const lookup = async () => {
+    for (const c of variants) {
+      const p = await gati.getByCode(c);
+      if (p) return p;
+    }
+    return null;
+  };
+
   try {
-    await gati.ensureFresh();
-    const p = await gati.getByCode(req.params.code);
-    res.status(200).json({ status: true, data: p ? [p] : [] });
+    // 1. refresh the cache; if that fails, keep going with what is cached
+    let refreshError = null;
+    try {
+      await gati.ensureFresh();
+    } catch (e) {
+      refreshError = e;
+      console.error("Gati refresh failed, using cached data:", {
+        code,
+        message: e.message,
+        status: e.response?.status,
+      });
+    }
+
+    // 2. look it up
+    let p = await lookup();
+
+    // 3. not found → one forced refresh (new products), then try again
+    if (!p && Date.now() - lastForcedRefresh > FORCED_REFRESH_GAP_MS) {
+      lastForcedRefresh = Date.now();
+      try {
+        await gati.ensureFresh({ force: true });
+        refreshError = null;
+        p = await lookup();
+      } catch (e) {
+        refreshError = e;
+      }
+    }
+
+    if (p) {
+      return res.status(200).json({ status: true, data: [p] });
+    }
+
+    // nothing cached and Gati could not be reached → real error
+    if (refreshError && refreshError.response?.status !== 404) {
+      return gatiError(res, refreshError);
+    }
+
+    return res.status(200).json({ status: true, data: [] });
   } catch (e) {
-    gatiError(res, e);
+    console.error("Gati lookup failed:", {
+      code,
+      message: e.message,
+      status: e.response?.status,
+    });
+    // 4. Gati says the item does not exist
+    if (e.response?.status === 404) {
+      return res.status(200).json({ status: true, data: [] });
+    }
+    return gatiError(res, e);
   }
 });
 
