@@ -1,0 +1,61 @@
+const { Readable } = require("stream");
+const { pipeline } = require("stream/promises");
+const {
+  VIDEO_MIME,
+  extOf,
+  makeToken,
+  readToken,
+  searchVideos,
+  fetchFile,
+} = require("./nextcloudService");
+
+// GET /api/products/:tagNumber/videos   (behind verifyToken)
+async function getVideos(req, res) {
+  const tag = req.params.tagNumber.trim();
+  if (!/^[A-Za-z0-9-]{1,64}$/.test(tag))
+    return res.status(400).json({ message: "Invalid tag number" });
+
+  try {
+    const paths = await searchVideos(tag);
+    const videos = paths.map((p) => ({
+      type: "video",
+      title: p.split("/").pop(),
+      url: `/api/media/stream?t=${makeToken(p)}`,
+    }));
+    res.json({ tagNumber: tag, videos });
+  } catch (err) {
+    console.error("Nextcloud search error:", err.message);
+    res.status(502).json({ message: "Failed to fetch videos from Nextcloud" });
+  }
+}
+
+// GET /api/media/stream?t=...   (public: protected by the signed link, supports Range for seeking)
+async function streamVideo(req, res) {
+  const filePath = readToken(req.query.t);
+  if (!filePath)
+    return res.status(403).json({ message: "Invalid or expired link" });
+
+  const abort = new AbortController();
+  res.on("close", () => abort.abort());
+
+  try {
+    const up = await fetchFile(filePath, req.headers.range, abort.signal);
+    if (up.status !== 200 && up.status !== 206)
+      return res.sendStatus(up.status === 404 ? 404 : 502);
+
+    res.status(up.status);
+    for (const h of ["content-length", "content-range"]) {
+      if (up.headers.get(h)) res.setHeader(h, up.headers.get(h));
+    }
+    res.setHeader("Accept-Ranges", "bytes");
+    res.setHeader("Content-Type", VIDEO_MIME[extOf(filePath)]);
+    // helmet blocks cross-origin media by default; needed when Angular runs on another port (ng serve)
+    res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+
+    await pipeline(Readable.fromWeb(up.body), res);
+  } catch (err) {
+    if (!abort.signal.aborted) console.error("Stream error:", err.message);
+  }
+}
+
+module.exports = { getVideos, streamVideo };

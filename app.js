@@ -82,6 +82,9 @@ const imageSearchRoutes = require("./core/similar-images/imageSearchRoutes");
 const salestargetRoutes = require("./core/targets/salestargetRoutes");
 const FeedbackRoutes = require("./core/fedback/Feedback.routes");
 
+// Nextcloud product videos
+const NextcloudController = require("./core/nextcloud/nextcloudController");
+
 // CRM Catalog Desk (enquiries, send logs, market rules)
 const DeskRoutes = require("./routes/desk.routes");
 
@@ -90,6 +93,15 @@ app.use("/api/auth", AuthRoutes);
 app.use("/api/customers", verifyToken, viewerReadOnly, CustomerRoutes);
 app.use("/api/chat", verifyToken, viewerReadOnly, ChatRoutes);
 app.use("/api/sold", verifyToken, viewerReadOnly, SoldRoutes);
+
+// Nextcloud product videos (must be ABOVE /api/products)
+app.get(
+  "/api/products/:tagNumber/videos",
+  verifyToken,
+  NextcloudController.getVideos,
+);
+app.get("/api/media/stream", NextcloudController.streamVideo); // public: signed link, <video> can't send JWT
+
 app.use("/api/products", verifyToken, searchProductRoutes);
 app.use("/api/videos", verifyToken, viewerReadOnly, VideoRoutes);
 app.use("/api/videos/shared", verifyToken, viewerReadOnly, SharedLink);
@@ -105,7 +117,6 @@ app.use("/api/ai-chat", verifyToken, viewerReadOnly, AIChatRoutes);
 app.use("/api/desk", verifyToken, viewerReadOnly, DeskRoutes);
 
 app.use("/api/whatsapp", verifyToken, viewerReadOnly, WhatsAppSendRoutes);
-
 app.use("/api/feedback", FeedbackRoutes);
 
 // Unknown API paths get JSON 404 (not the Angular page)
