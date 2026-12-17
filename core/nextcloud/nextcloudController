@@ -32,16 +32,20 @@ async function getVideos(req, res) {
 // GET /api/media/stream?t=...   (public: protected by the signed link, supports Range for seeking)
 async function streamVideo(req, res) {
   const filePath = readToken(req.query.t);
-  if (!filePath)
+  if (!filePath || !VIDEO_MIME[extOf(filePath)]) {
     return res.status(403).json({ message: "Invalid or expired link" });
+  }
 
   const abort = new AbortController();
   res.on("close", () => abort.abort());
 
   try {
     const up = await fetchFile(filePath, req.headers.range, abort.signal);
-    if (up.status !== 200 && up.status !== 206)
-      return res.sendStatus(up.status === 404 ? 404 : 502);
+    if (up.status !== 200 && up.status !== 206) {
+      return res.sendStatus(
+        up.status === 404 ? 404 : up.status === 416 ? 416 : 502,
+      );
+    }
 
     res.status(up.status);
     for (const h of ["content-length", "content-range"]) {
@@ -54,7 +58,11 @@ async function streamVideo(req, res) {
 
     await pipeline(Readable.fromWeb(up.body), res);
   } catch (err) {
-    if (!abort.signal.aborted) console.error("Stream error:", err.message);
+    if (abort.signal.aborted) return; // user seeked or closed the page
+    console.error("Stream error:", err.message);
+    if (!res.headersSent)
+      res.status(502).json({ message: "Could not stream video" });
+    else res.destroy();
   }
 }
 
