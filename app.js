@@ -48,11 +48,16 @@ app.use(express.json({ limit: "1mb" }));
 const serv_angular = path.join(__dirname, "public/dist/browser");
 app.use(
   express.static(serv_angular, {
-    // Angular's hashed JS/CSS can be cached long-term; index.html must always be fresh
+    // Angular's hashed JS/CSS can be cached long-term; index.html & SW manifests must stay fresh
     maxAge: isProd ? "1y" : 0,
     setHeaders: (res, filePath) => {
-      if (filePath.endsWith(".html"))
-        res.setHeader("Cache-Control", "no-cache");
+      if (
+        filePath.endsWith(".html") ||
+        filePath.endsWith("ngsw.json") ||
+        filePath.endsWith("ngsw-worker.js")
+      ) {
+        res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+      }
     },
   }),
 );
@@ -128,6 +133,7 @@ app.use("/api", (req, res) => {
 
 // Wildcard route: serve the Angular app for deep links / page refreshes
 app.get("/*splat", (req, res) => {
+  res.set("Cache-Control", "no-store, no-cache, must-revalidate");
   res.sendFile(path.join(serv_angular, "index.html"));
 });
 
