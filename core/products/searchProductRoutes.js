@@ -132,7 +132,7 @@ router.post(
             net_wt: parseNumber(data.net_wt),
             discount_amount: parseNumber(data.discount_amount),
             final_price: parseNumber(data.final_price),
-            collection: data.collection,
+            collectionName: data.collection,
             product_image_url: data.product_image_url,
             gender: data.gender,
             making_amt: parseNumber(data.making_amt),
@@ -225,7 +225,7 @@ router.get("/filters", async (req, res) => {
       Product.distinct("sub_category"),
       Product.distinct("material"),
       Product.distinct("gender"),
-      Product.distinct("collection"),
+      Product.distinct("collectionName"),
       Product.distinct("stones.stone_type"),
       Product.exists({ "diamonds.0": { $exists: true } }),
     ]);
@@ -278,7 +278,7 @@ router.get("/", async (req, res) => {
     if (category) filter.product_category = exactCI(category);
     if (sub_category) filter.sub_category = exactCI(sub_category);
     if (gender) filter.gender = exactCI(gender);
-    if (collection) filter.collection = exactCI(collection);
+    if (collection) filter.collectionName = exactCI(collection);
 
     if (metal || purity) {
       const m = metal ? escapeRegex(metal) : "[A-Za-z]+";

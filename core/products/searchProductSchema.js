@@ -39,7 +39,7 @@ const productSchema = new mongoose.Schema(
     stones: [color_stoneSchema],
     discount_amount: { type: Number },
     final_price: { type: Number },
-    collection: { type: String },
+    collectionName: { type: String },
     product_image_url: { type: String },
     gender: { type: String },
     making_amt: { type: Number },
