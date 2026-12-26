@@ -7,6 +7,18 @@ const authorizeRoles = require("../../middleware/checkRoles"); // Adjust the pat
 const bcrypt = require("bcryptjs");
 const { verifyToken, generateToken } = require("../../middleware/jwt");
 
+// Only a superadmin can create or change admin / superadmin accounts
+const ADMINS = ["admin", "superadmin"];
+const protectAdmins = async (req, res, next) => {
+  if (req.user.role === "superadmin") return next();
+  const ids = [req.params.id, req.body?.id, req.body?.userid].filter(Boolean);
+  const blocked =
+    ADMINS.includes(req.body?.role) ||
+    (await User.exists({ _id: { $in: ids }, role: { $in: ADMINS } }));
+  if (blocked) return res.status(403).json({ message: "Superadmin only" });
+  next();
+};
+
 //get all users
 router.get("/users", verifyToken, async (req, res) => {
   try {
@@ -42,35 +54,43 @@ router.get("/users", verifyToken, async (req, res) => {
 
 // 2. Register a new user
 
-router.post("/register", async (req, res) => {
-  try {
-    const { username, password, role } = req.body;
-    // console.log(req.body);
-    // Check if user already exists
-    const existingUser = await User.findOne({ username });
-    if (existingUser) {
-      return res.status(400).json({ message: "User already exists" });
+router.post(
+  "/register",
+  verifyToken,
+  authorizeRoles("admin", "superadmin"),
+  protectAdmins,
+  async (req, res) => {
+    try {
+      const { username, password, role } = req.body;
+      // console.log(req.body);
+      // Check if user already exists
+      const existingUser = await User.findOne({ username });
+      if (existingUser) {
+        return res.status(400).json({ message: "User already exists" });
+      }
+      // Hash password
+      const hashedPassword = await bcrypt.hash(password, 10);
+      // Create new user
+      const newUser = new User({
+        username,
+        password: hashedPassword,
+        role,
+      });
+      await newUser.save();
+      res.status(201).json({ message: "User registered successfully" });
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ message: "Server error" });
     }
-    // Hash password
-    const hashedPassword = await bcrypt.hash(password, 10);
-    // Create new user
-    const newUser = new User({
-      username,
-      password: hashedPassword,
-      role,
-    });
-    await newUser.save();
-    res.status(201).json({ message: "User registered successfully" });
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: "Server error" });
-  }
-});
+  },
+);
 
 router.post("/login", async (req, res) => {
   try {
     const { username, password } = req.body;
-    
+
+    if (typeof username !== "string" || typeof password !== "string")
+      return res.status(400).json({ message: "Invalid credentials" });
     // Check if user exists
     const user = await User.findOne({ username });
     if (!user) {
@@ -113,6 +133,7 @@ router.delete(
   "/delete/:id",
   verifyToken,
   authorizeRoles("admin", "superadmin"),
+  protectAdmins,
   async (req, res) => {
     try {
       const userId = req.params.id;
@@ -130,6 +151,7 @@ router.put(
   "/update/:id",
   verifyToken,
   authorizeRoles("admin", "superadmin"),
+  protectAdmins,
   async (req, res) => {
     try {
       const userId = req.params.id;
@@ -188,6 +210,7 @@ router.patch(
   "/status",
   verifyToken,
   authorizeRoles("admin", "superadmin"),
+  protectAdmins,
   async (req, res) => {
     try {
       const { status, id } = req.body;
@@ -209,6 +232,7 @@ router.patch(
   "/password",
   verifyToken,
   authorizeRoles("admin", "superadmin"),
+  protectAdmins,
   async (req, res) => {
     try {
       const { password, userid } = req.body;

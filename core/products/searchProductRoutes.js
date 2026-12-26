@@ -3,7 +3,7 @@ const router = express.Router();
 const Product = require("./searchProductSchema");
 const { google } = require("googleapis");
 
-const viewerReadOnly = require("../../middleware/viewerReadOnly");
+const authorizeRoles = require("../../middleware/checkRoles");
 const SaveForLater = require("../saveforlater/saveforlater.model");
 
 const multer = require("multer");
@@ -79,7 +79,7 @@ const exactCI = (v) => new RegExp(`^${escapeRegex(v.trim())}$`, "i");
 // ---------------------- CSV UPLOAD (unchanged) ----------------------
 router.post(
   "/upload-csv",
-  viewerReadOnly,
+  authorizeRoles("admin", "superadmin"),
   upload.single("file"),
   (req, res) => {
     if (!req.file) {

@@ -1,6 +1,5 @@
 require("dotenv/config");
 const express = require("express");
-const cors = require("cors");
 const { MongoClient } = require("mongodb");
 const Anthropic = require("@anthropic-ai/sdk");
 
@@ -13,7 +12,26 @@ if (!process.env.MONGO_URI) {
 }
 
 const ALLOWED_DATABASE = "test";
-const BLOCKED_COLLECTIONS = ["image_embeddings"];
+const ALLOWED_COLLECTIONS = [
+  "categories",
+  "chats",
+  "counters",
+  "customerinquiries",
+  "customers",
+  "dailyfootfalls",
+  "favitelists",
+  "footfalls",
+  "jewelryorders",
+  "karigars",
+  "monthlyreports",
+  "products",
+  "salespeople",
+  "salestargets",
+  "sharelinks",
+  "solds",
+];
+const BLOCKED_OPERATORS =
+  /"\$(where|function|accumulator|out|merge|lookup|unionWith|graphLookup)"/;
 const MAX_DOC_LIMIT = 20;
 const MAX_RESULT_CHARS = 4000;
 const MAX_HISTORY_TURNS = 6;
@@ -205,11 +223,13 @@ function truncateResult(result) {
 
 // ---------- Execute Native Tool Logic with Auto-Reconnect Wrapper ----------
 async function executeNativeTool(name, input) {
-  if (input.collection && BLOCKED_COLLECTIONS.includes(input.collection)) {
-    throw new Error(
-      `The "${input.collection}" collection cannot be queried directly.`,
-    );
-  }
+  if (
+    name !== "list-collections" &&
+    !ALLOWED_COLLECTIONS.includes(input.collection)
+  )
+    throw new Error("This collection cannot be queried.");
+  if (BLOCKED_OPERATORS.test(JSON.stringify([input.filter, input.pipeline])))
+    throw new Error("This operator is not allowed.");
 
   // Ensures connection is active before every database operation
   const db = await getDb();
@@ -272,7 +292,8 @@ const router = express.Router();
 
 router.post("/", async (req, res) => {
   try {
-    const { message, sessionId = "default" } = req.body;
+    const { message } = req.body;
+    const sessionId = req.user.userId; // one private chat per user
 
     if (!message) {
       return res
@@ -331,7 +352,6 @@ router.post("/", async (req, res) => {
         toolLog.push({
           tool: call.name,
           args: call.input,
-          result: toolResult,
         });
 
         toolResultBlocks.push({

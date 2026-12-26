@@ -1,6 +1,6 @@
 const express = require("express");
 const router = express.Router();
-const multer = require("multer");
+const makeUpload = require("../../middleware/uploads");
 const path = require("path");
 const fs = require("fs");
 
@@ -13,11 +13,7 @@ if (!fs.existsSync(uploadPath)) {
   fs.mkdirSync(uploadPath, { recursive: true });
 }
 
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, uploadPath),
-  filename: (req, file, cb) => cb(null, Date.now() + "-" + file.originalname),
-});
-const upload = multer({ storage });
+const upload = makeUpload(uploadPath);
 
 // POST - Create Sold Entry
 router.post("/save", verifyToken, upload.any(), async (req, res) => {
@@ -175,17 +171,22 @@ router.put("/update/:id", verifyToken, upload.any(), async (req, res) => {
 });
 
 // DELETE
-router.delete("/delete/:id", verifyToken, async (req, res) => {
-  try {
-    const customer = await Sold.findByIdAndDelete(req.params.id);
-    if (!customer) {
-      return res.status(404).json({ message: "Customer not found" });
+router.delete(
+  "/delete/:id",
+  verifyToken,
+  authorizeRoles("admin", "superadmin"),
+  async (req, res) => {
+    try {
+      const customer = await Sold.findByIdAndDelete(req.params.id);
+      if (!customer) {
+        return res.status(404).json({ message: "Customer not found" });
+      }
+      res.status(200).json({ message: "Customer deleted successfully" });
+    } catch (error) {
+      console.error(error);
+      res.status(500).json({ message: "Server error" });
     }
-    res.status(200).json({ message: "Customer deleted successfully" });
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: "Server error" });
-  }
-});
+  },
+);
 
 module.exports = router;

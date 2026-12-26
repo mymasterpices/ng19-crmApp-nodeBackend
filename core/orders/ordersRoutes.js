@@ -1,10 +1,11 @@
 const express = require("express");
+const authorizeRoles = require("../../middleware/checkRoles");
 const JewelryOrder = require("./ordersSchema");
 const {
   appendToSheet,
   updateSheetRow,
 } = require("../../utils/googleSheets.service");
-const multer = require("multer");
+const makeUpload = require("../../middleware/uploads");
 const { verifyToken } = require("../../middleware/jwt");
 const router = express.Router();
 const fs = require("fs");
@@ -14,13 +15,8 @@ if (!fs.existsSync(uploadDir)) {
   fs.mkdirSync(uploadDir, { recursive: true });
 }
 
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, uploadDir),
-  filename: (req, file, cb) => cb(null, Date.now() + "-" + file.originalname),
-});
-
 // ✅ Accept up to 10 images with field name "productImages"
-const upload = multer({ storage });
+const upload = makeUpload(uploadDir);
 
 // ── CREATE ─────────────────────────────────────────────────────────────────
 router.post(
@@ -179,6 +175,10 @@ router.put(
         // If nothing sent, assume they removed all previous images
         retainedImages = [];
       }
+      // Keep only images that already belong to this order
+      retainedImages = existingOrder.imageProduct.filter((p) =>
+        retainedImages.includes(p),
+      );
 
       // 2. ✅ Delete files from local disk that are NO LONGER in the retained list
       if (existingOrder.imageProduct?.length) {
@@ -231,26 +231,31 @@ router.put(
 );
 
 // ── DELETE ORDER ─────────────────────────────────────────────────────────────
-router.delete("/delete/:id", verifyToken, async (req, res) => {
-  try {
-    const orderId = req.params.id;
-    if (!orderId)
-      return res.status(400).json({ message: "Order ID is required" });
+router.delete(
+  "/delete/:id",
+  verifyToken,
+  authorizeRoles("superadmin"),
+  async (req, res) => {
+    try {
+      const orderId = req.params.id;
+      if (!orderId)
+        return res.status(400).json({ message: "Order ID is required" });
 
-    const deletedOrder = await JewelryOrder.findByIdAndDelete(orderId);
-    if (!deletedOrder)
-      return res.status(404).json({ message: "Order not found" });
+      const deletedOrder = await JewelryOrder.findByIdAndDelete(orderId);
+      if (!deletedOrder)
+        return res.status(404).json({ message: "Order not found" });
 
-    res.status(200).json({
-      success: true,
-      message: "Order deleted successfully",
-      data: deletedOrder,
-    });
-  } catch (error) {
-    res
-      .status(500)
-      .json({ message: "Internal server error", error: error.message });
-  }
-});
+      res.status(200).json({
+        success: true,
+        message: "Order deleted successfully",
+        data: deletedOrder,
+      });
+    } catch (error) {
+      res
+        .status(500)
+        .json({ message: "Internal server error", error: error.message });
+    }
+  },
+);
 
 module.exports = router;

@@ -1,6 +1,6 @@
 const express = require("express");
 const router = express.Router();
-const multer = require("multer");
+const makeUpload = require("../../middleware/uploads");
 const fs = require("fs");
 
 const Customer = require("./customerSchema");
@@ -11,16 +11,7 @@ const authorizeRoles = require("../../middleware/checkRoles");
 const getTodayDateISO = require("../../utils/getTodayDate");
 
 // Storage configuration for multer
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, "uploads/");
-  },
-  filename: (req, file, cb) => {
-    cb(null, Date.now() + "-" + file.originalname);
-  },
-});
-
-const upload = multer({ storage });
+const upload = makeUpload("uploads/");
 
 //add new customer
 router.post(
@@ -203,10 +194,11 @@ router.put(
   async (req, res) => {
     try {
       const { id } = req.params;
+
       // Check if file is uploaded
-      if (req.file) {
-        req.body.productImage = `uploads/${req.file.filename}`;
-      }
+      const { productImage, ...changes } = req.body; // never accept a file path from the browser
+      if (req.file) changes.productImage = `uploads/${req.file.filename}`;
+
       // Check if customer exists
       const customer = await Customer.findById(id);
       if (!customer) {
@@ -214,9 +206,13 @@ router.put(
       }
 
       // Update customer
-      const updatedCustomer = await Customer.findByIdAndUpdate(id, req.body, {
-        new: true,
-      });
+      const updatedCustomer = await Customer.findByIdAndUpdate(
+        id,
+        { $set: changes },
+        {
+          new: true,
+        },
+      );
       if (!updatedCustomer) {
         return res.status(400).json({ message: "Failed to update customer" });
       }

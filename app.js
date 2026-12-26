@@ -14,6 +14,7 @@ console.log("Environment loaded: .env");
 
 const { verifyToken } = require("./middleware/jwt");
 const viewerReadOnly = require("./middleware/viewerReadOnly");
+const authorizeRoles = require("./middleware/checkRoles");
 
 // 2. App setup
 const app = express();
@@ -62,7 +63,12 @@ app.use(
   }),
 );
 
-app.use("/uploads", express.static(uploadsDir));
+app.use(
+  "/uploads",
+  express.static(uploadsDir, {
+    setHeaders: (res) => res.setHeader("Content-Security-Policy", "sandbox"),
+  }),
+);
 
 // 4. Database connection
 require("./config/connection");
@@ -118,7 +124,12 @@ app.use("/api/orders/karigar", verifyToken, viewerReadOnly, karigarRoutes);
 app.use("/api/orders", verifyToken, viewerReadOnly, ordersRoutes);
 app.use("/api/targets", verifyToken, viewerReadOnly, salestargetRoutes);
 app.use("/api/image-search", verifyToken, viewerReadOnly, imageSearchRoutes);
-app.use("/api/ai-chat", verifyToken, viewerReadOnly, AIChatRoutes);
+app.use(
+  "/api/ai-chat",
+  verifyToken,
+  authorizeRoles("superadmin"),
+  AIChatRoutes,
+);
 app.use("/api/desk", verifyToken, viewerReadOnly, DeskRoutes);
 
 app.use("/api/whatsapp", verifyToken, viewerReadOnly, WhatsAppSendRoutes);

@@ -1,7 +1,7 @@
 const express = require("express");
 require("dotenv").config(); // <-- FIXED
 const router = express.Router();
-const multer = require("multer");
+const makeUpload = require("../../middleware/uploads");
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
@@ -11,16 +11,7 @@ const shareLink = require("../sharelinks/shareLinkSchema");
 const { verifyToken } = require("../../middleware/jwt");
 
 // Storage configuration for multer
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, "uploads/videos/");
-  },
-  filename: (req, file, cb) => {
-    cb(null, Date.now() + "-" + file.originalname);
-  },
-});
-
-const upload = multer({ storage });
+const upload = makeUpload("uploads/videos/", "video", 500);
 
 // GET all videos
 router.get("/", verifyToken, async (req, res) => {
