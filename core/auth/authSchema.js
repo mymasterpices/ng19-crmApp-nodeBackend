@@ -11,6 +11,7 @@ const userSchema = new moongoose.Schema(
       type: String,
       required: true,
     },
+    passwordChangedAt: Date,
     status: {
       type: String,
       enum: ["active", "inactive"],
@@ -21,8 +22,14 @@ const userSchema = new moongoose.Schema(
       enum: ["superadmin", "admin", "user", "karigar", "viewer"],
       default: "user",
     },
-  },  
+  },
   { timestamps: true },
 );
+
+// Log out old sessions whenever a password changes
+userSchema.pre("save", function () {
+  if (this.isModified("password") && !this.isNew)
+    this.passwordChangedAt = Math.floor(Date.now() / 1000) * 1000;
+});
 
 module.exports = moongoose.model("User", userSchema);

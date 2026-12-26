@@ -5,6 +5,8 @@ const User = require("./authSchema"); // Adjust the path as needed
 const authorizeRoles = require("../../middleware/checkRoles"); // Adjust the path as needed
 // 1. Import necessary modules
 const bcrypt = require("bcryptjs");
+const { rateLimit, ipKeyGenerator } = require("express-rate-limit");
+
 const { verifyToken, generateToken } = require("../../middleware/jwt");
 
 // Only a superadmin can create or change admin / superadmin accounts
@@ -18,6 +20,16 @@ const protectAdmins = async (req, res, next) => {
   if (blocked) return res.status(403).json({ message: "Superadmin only" });
   next();
 };
+
+// 10 wrong passwords per username and address, then wait 15 minutes
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) =>
+    `${ipKeyGenerator(req.ip)}|${String(req.body?.username).toLowerCase()}`,
+  message: { message: "Too many attempts. Try again in 15 minutes." },
+});
 
 //get all users
 router.get("/users", verifyToken, async (req, res) => {
@@ -53,7 +65,6 @@ router.get("/users", verifyToken, async (req, res) => {
 });
 
 // 2. Register a new user
-
 router.post(
   "/register",
   verifyToken,
@@ -85,7 +96,7 @@ router.post(
   },
 );
 
-router.post("/login", async (req, res) => {
+router.post("/login", loginLimiter, async (req, res) => {
   try {
     const { username, password } = req.body;
 

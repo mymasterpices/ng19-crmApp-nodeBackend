@@ -11,6 +11,10 @@ const formatPrivateKey = (key) => {
   return key.replace(/\\n/g, "\n").replace(/^"(.*)"$/, "$1");
 };
 
+// Text starting with = + - @ would run as a formula, so store it as plain text
+const safeRow = (row) =>
+  row.map((v) => (typeof v === "string" && /^[=+\-@]/.test(v) ? `'${v}` : v));
+
 const SCOPES = ["https://www.googleapis.com/auth/spreadsheets"];
 
 const auth = new google.auth.GoogleAuth({
@@ -140,21 +144,21 @@ const updateSheetRow = async (order) => {
     ];
 
     if (rowIndex !== -1) {
-      // 2. Row मिल गई! तो उसी Specific Row को Update करें (e.g., CRMOrders!A5:K5)
+      // 2. if row not found , update the same row
       const updateRange = `CRMOrders!A${rowIndex}`;
       await sheets.spreadsheets.values.update({
         spreadsheetId,
         range: updateRange,
         valueInputOption: "USER_ENTERED",
         requestBody: {
-          values: [rowValues],
+          values: [safeRow(rowValues)],
         },
       });
       console.log(
         `✅ Sheet Row Updated for Order: ${orderNumber} at Row: ${rowIndex}`,
       );
     } else {
-      // अगर किसी वजह से Row नहीं मिली, तो Back-up के तौर पर New Row Append कर दें
+      // if not not found apped the data as a back-up
       console.warn(
         `⚠️ Order ${orderNumber} not found in sheet. Appending as new row.`,
       );
@@ -162,7 +166,7 @@ const updateSheetRow = async (order) => {
         spreadsheetId,
         range: "CRMOrders!A:G",
         valueInputOption: "USER_ENTERED",
-        requestBody: { values: [rowValues] },
+        requestBody: { values: [safeRow(rowValues)] },
       });
     }
   } catch (err) {

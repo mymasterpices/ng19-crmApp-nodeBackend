@@ -2,11 +2,12 @@ const express = require("express");
 const router = express.Router();
 const SalesTarget = require("./salestargetSchema");
 const Sold = require("../../core/solds/soldSchema");
-const mongoose = require("mongoose");
+const authorizeRoles = require("../../middleware/checkRoles");
+const adminOnly = authorizeRoles("admin", "superadmin");
 
 // @route   POST /api/targets
 // @desc    Create or Update store-wide target for a specific month/year
-router.post("/", async (req, res) => {
+router.post("/", adminOnly, async (req, res) => {
   const { month, year, targets } = req.body;
   try {
     const target = await SalesTarget.findOneAndUpdate(

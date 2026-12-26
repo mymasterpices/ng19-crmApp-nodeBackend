@@ -29,7 +29,7 @@ const uploadsDir = process.env.UPLOADS_DIR || path.join(__dirname, "uploads");
 fs.mkdirSync(uploadsDir, { recursive: true });
 
 // 3. Middleware
-app.use(cors());
+app.use(cors({ origin: ["http://localhost:4200", "https://crm.jools.in"] }));
 
 // WhatsApp: must come BEFORE express.json so the webhook gets the raw body
 const {
