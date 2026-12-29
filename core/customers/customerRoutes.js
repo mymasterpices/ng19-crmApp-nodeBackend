@@ -286,7 +286,7 @@ router.get("/followup/today", async (req, res) => {
     const { salesperson } = req.query;
 
     const filter = {
-      status: { $in: ["Cold", "Open"] },
+      status: { $in: ["Inquiry", "Conversation", "Negotiation"] },
       nextFollowUpDate: {
         $gte: startOfTodayIst,
         $lt: startOfTomorrowIst,
@@ -320,7 +320,7 @@ router.get("/followup/missed", async (req, res) => {
     const { salesperson } = req.query;
 
     const filter = {
-      status: { $in: ["Cold", "Open"] },
+      status: { $in: ["Inquiry", "Conversation", "Negotiation"] },
       nextFollowUpDate: { $lt: startOfTodayIst },
     };
 
