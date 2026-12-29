@@ -19,7 +19,7 @@ const userSchema = new moongoose.Schema(
     },
     role: {
       type: String,
-      enum: ["superadmin", "admin", "user", "karigar", "viewer"],
+      enum: ["superadmin", "admin", "user", "karigar", "viewer", "customer"],
       default: "user",
     },
   },
