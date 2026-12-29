@@ -95,9 +95,10 @@ const FeedbackRoutes = require("./core/fedback/Feedback.routes");
 
 // Nextcloud product videos
 const NextcloudController = require("./core/nextcloud/nextcloudController");
-
 // CRM Catalog Desk (enquiries, send logs, market rules)
 const DeskRoutes = require("./routes/desk.routes");
+//customer cart routes
+const CustomerCartRoutes = require("./core/customerCart/customerCart.Routes");
 
 app.use("/api/auth", AuthRoutes);
 
@@ -134,6 +135,9 @@ app.use("/api/desk", verifyToken, viewerReadOnly, DeskRoutes);
 
 app.use("/api/whatsapp", verifyToken, viewerReadOnly, WhatsAppSendRoutes);
 app.use("/api/feedback", FeedbackRoutes);
+
+//customer cart selections
+app.use("/api/customer-cart", verifyToken, CustomerCartRoutes);
 
 // Unknown API paths get JSON 404 (not the Angular page)
 app.use("/api", (req, res) => {
