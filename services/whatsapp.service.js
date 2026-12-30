@@ -216,11 +216,14 @@ async function sendTemplateDocument({
   }
 }
 
+const textParam = (text) => ({ type: "text", text: String(text) });
+
 /** Approved template with text only (no document). Works outside the 24-hour window. */
 async function sendTemplateText({
   to,
   templateName,
   languageCode,
+  headerParams = [],
   bodyParams = [],
 }) {
   try {
@@ -234,13 +237,10 @@ async function sendTemplateText({
         name: templateName,
         language: { code: languageCode },
         components: [
-          {
-            type: "body",
-            parameters: bodyParams.map((text) => ({
-              type: "text",
-              text: String(text),
-            })),
-          },
+          ...(headerParams.length
+            ? [{ type: "header", parameters: headerParams.map(textParam) }]
+            : []),
+          { type: "body", parameters: bodyParams.map(textParam) },
         ],
       },
     });

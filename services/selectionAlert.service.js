@@ -3,8 +3,13 @@
 //
 // .env
 //   WHATSAPP_ADMIN_NUMBERS=919876543210,919812345678   <- who gets the alert
-//   WHATSAPP_SELECTION_TEMPLATE=customer_selection     <- approved template name
-//   WHATSAPP_SELECTION_TEMPLATE_LANG=en                <- language of that template
+//   WHATSAPP_SELECTION_TEMPLATE=new_selection_from_1   <- approved template name
+//   WHATSAPP_SELECTION_TEMPLATE_LANG=en_GB             <- language of that template
+//
+// The template must look like this:
+//   Header:  New selection from {{1}}.        {{1}} = customer name
+//   Body:    Products: {{1}}                  {{1}} = products
+//            Total value: ₹{{2}}              {{2}} = total value
 
 const whatsapp = require("./whatsapp.service");
 const WhatsAppMessage = require("../models/whatsapp.model");
@@ -23,14 +28,18 @@ function adminNumbers() {
   for (const raw of (process.env.WHATSAPP_ADMIN_NUMBERS || "").split(",")) {
     if (!raw.trim()) continue;
     const phone = normalizePhone(raw);
-    if (!phone) console.error(`WHATSAPP_ADMIN_NUMBERS: "${raw.trim()}" is not valid.`);
+    if (!phone)
+      console.error(`WHATSAPP_ADMIN_NUMBERS: "${raw.trim()}" is not valid.`);
     else if (!numbers.includes(phone)) numbers.push(phone);
   }
   return numbers;
 }
 
 /** WhatsApp does not allow line breaks inside a template value */
-const oneLine = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
+const oneLine = (text) =>
+  String(text ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
 
 const titleCase = (text) =>
   oneLine(text)
@@ -41,13 +50,24 @@ const titleCase = (text) =>
 function productList(items) {
   const names = items
     .slice(0, MAX_PRODUCTS)
-    .map((i) => oneLine(`${i.jewel_code} ${titleCase(i.product_category)}`).slice(0, 60));
+    .map((i) =>
+      oneLine(`${i.jewel_code} ${titleCase(i.product_category)}`).slice(0, 60),
+    );
   const more = items.length - names.length;
   return names.join(", ") + (more > 0 ? ` +${more} more` : "");
 }
 
 /** 5865763.04 -> "58,65,763" */
 const inr = (value) => Math.round(value || 0).toLocaleString("en-IN");
+
+/** The values of the template, in the order shown at the top of this file */
+function templateValues({ customerName, items, total }) {
+  return {
+    // WhatsApp allows 60 characters in the whole header
+    headerParams: [(titleCase(customerName) || "Customer").slice(0, 40)],
+    bodyParams: [productList(items), inr(total)],
+  };
+}
 
 /**
  * Sends the alert to every admin number.
@@ -56,7 +76,7 @@ const inr = (value) => Math.round(value || 0).toLocaleString("en-IN");
  */
 async function sendSelectionAlert({ customerName, items, total }) {
   const numbers = adminNumbers();
-  const templateName = process.env.WHATSAPP_SELECTION_TEMPLATE;
+  const templateName = (process.env.WHATSAPP_SELECTION_TEMPLATE || "").trim();
   if (!numbers.length || !templateName) {
     console.error(
       "Selection alert not sent: set WHATSAPP_ADMIN_NUMBERS and WHATSAPP_SELECTION_TEMPLATE in .env",
@@ -64,17 +84,13 @@ async function sendSelectionAlert({ customerName, items, total }) {
     return 0;
   }
 
-  const languageCode =
+  const languageCode = (
     process.env.WHATSAPP_SELECTION_TEMPLATE_LANG ||
     process.env.WHATSAPP_TEMPLATE_LANG ||
-    "en";
+    "en"
+  ).trim();
 
-  // {{1}} customer, {{2}} products, {{3}} total
-  const bodyParams = [
-    titleCase(customerName) || "Customer",
-    productList(items),
-    inr(total),
-  ];
+  const values = templateValues({ customerName, items, total });
 
   const results = await Promise.all(
     numbers.map(async (to) => {
@@ -82,7 +98,10 @@ async function sendSelectionAlert({ customerName, items, total }) {
         to,
         customerName,
         documentType: "selection",
-        documentRef: items.map((i) => i.jewel_code).join(", ").slice(0, 200),
+        documentRef: items
+          .map((i) => i.jewel_code)
+          .join(", ")
+          .slice(0, 200),
         sendMode: "template",
       };
       let accepted = false;
@@ -91,12 +110,16 @@ async function sendSelectionAlert({ customerName, items, total }) {
           to,
           templateName,
           languageCode,
-          bodyParams,
+          ...values,
         });
         accepted = true;
         await WhatsAppMessage.create({ ...history, messageId });
       } catch (err) {
-        console.error(`Selection alert to ${to}:`, err.code ?? "", err.message);
+        console.error(
+          `Selection alert to ${to} (template "${templateName}", language "${languageCode}"):`,
+          err.code ?? "",
+          err.message,
+        );
         if (!accepted) {
           await WhatsAppMessage.create({
             ...history,
@@ -112,4 +135,4 @@ async function sendSelectionAlert({ customerName, items, total }) {
   return results.filter(Boolean).length;
 }
 
-module.exports = { sendSelectionAlert };
+module.exports = { sendSelectionAlert, templateValues };
