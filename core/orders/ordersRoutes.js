@@ -1,5 +1,7 @@
 const express = require("express");
 const authorizeRoles = require("../../middleware/checkRoles");
+const staffOnly = authorizeRoles("superadmin");
+
 const JewelryOrder = require("./ordersSchema");
 const {
   appendToSheet,
@@ -231,31 +233,26 @@ router.put(
 );
 
 // ── DELETE ORDER ─────────────────────────────────────────────────────────────
-router.delete(
-  "/delete/:id",
-  verifyToken,
-  authorizeRoles("superadmin"),
-  async (req, res) => {
-    try {
-      const orderId = req.params.id;
-      if (!orderId)
-        return res.status(400).json({ message: "Order ID is required" });
+router.delete("/delete/:id", verifyToken, staffOnly, async (req, res) => {
+  try {
+    const orderId = req.params.id;
+    if (!orderId)
+      return res.status(400).json({ message: "Order ID is required" });
 
-      const deletedOrder = await JewelryOrder.findByIdAndDelete(orderId);
-      if (!deletedOrder)
-        return res.status(404).json({ message: "Order not found" });
+    const deletedOrder = await JewelryOrder.findByIdAndDelete(orderId);
+    if (!deletedOrder)
+      return res.status(404).json({ message: "Order not found" });
 
-      res.status(200).json({
-        success: true,
-        message: "Order deleted successfully",
-        data: deletedOrder,
-      });
-    } catch (error) {
-      res
-        .status(500)
-        .json({ message: "Internal server error", error: error.message });
-    }
-  },
-);
+    res.status(200).json({
+      success: true,
+      message: "Order deleted successfully",
+      data: deletedOrder,
+    });
+  } catch (error) {
+    res
+      .status(500)
+      .json({ message: "Internal server error", error: error.message });
+  }
+});
 
 module.exports = router;

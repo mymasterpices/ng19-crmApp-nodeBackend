@@ -4,6 +4,8 @@ const Product = require("./searchProductSchema");
 const { google } = require("googleapis");
 
 const authorizeRoles = require("../../middleware/checkRoles");
+const staffOnly = authorizeRoles("user", "admin", "superadmin");
+
 const SaveForLater = require("../saveforlater/saveforlater.model");
 
 const multer = require("multer");
@@ -758,7 +760,7 @@ router.post("/save-for-later", async (req, res) => {
 
 // GET /api/products/save-for-later/customer/:mobile
 // Latest saved customer details for this mobile number (used to auto-fill the cart form)
-router.get("/save-for-later/customer/:mobile", async (req, res) => {
+router.get("/save-for-later/customer/:mobile", staffOnly, async (req, res) => {
   try {
     const mobile = String(req.params.mobile || "").replace(/\D/g, "");
     if (mobile.length < 4 || mobile.length > 15) {

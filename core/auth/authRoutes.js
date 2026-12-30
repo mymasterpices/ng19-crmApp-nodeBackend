@@ -3,6 +3,8 @@ const router = express.Router();
 
 const User = require("./authSchema"); // Adjust the path as needed
 const authorizeRoles = require("../../middleware/checkRoles"); // Adjust the path as needed
+const staffOnly = authorizeRoles("admin", "superadmin");
+
 // 1. Import necessary modules
 const bcrypt = require("bcryptjs");
 const { rateLimit, ipKeyGenerator } = require("express-rate-limit");
@@ -68,7 +70,7 @@ router.get("/users", verifyToken, async (req, res) => {
 router.post(
   "/register",
   verifyToken,
-  authorizeRoles("admin", "superadmin"),
+  staffOnly,
   protectAdmins,
   async (req, res) => {
     try {
@@ -143,7 +145,7 @@ router.post("/login", loginLimiter, async (req, res) => {
 router.delete(
   "/delete/:id",
   verifyToken,
-  authorizeRoles("admin", "superadmin"),
+  staffOnly,
   protectAdmins,
   async (req, res) => {
     try {
@@ -161,7 +163,7 @@ router.delete(
 router.put(
   "/update/:id",
   verifyToken,
-  authorizeRoles("admin", "superadmin"),
+  staffOnly,
   protectAdmins,
   async (req, res) => {
     try {
@@ -220,7 +222,7 @@ router.patch("/update-password", verifyToken, async (req, res) => {
 router.patch(
   "/status",
   verifyToken,
-  authorizeRoles("admin", "superadmin"),
+  staffOnly,
   protectAdmins,
   async (req, res) => {
     try {
@@ -242,7 +244,7 @@ router.patch(
 router.patch(
   "/password",
   verifyToken,
-  authorizeRoles("admin", "superadmin"),
+  staffOnly,
   protectAdmins,
   async (req, res) => {
     try {

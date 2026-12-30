@@ -7,6 +7,7 @@ const Customer = require("./customerSchema");
 const Chat = require("../../core/chats/chatSchema");
 const { verifyToken } = require("../../middleware/jwt");
 const authorizeRoles = require("../../middleware/checkRoles");
+const staffOnly = authorizeRoles("admin", "superadmin");
 
 const getTodayDateISO = require("../../utils/getTodayDate");
 
@@ -144,47 +145,42 @@ router.get("/get", verifyToken, async (req, res) => {
 });
 
 //delete a customer
-router.delete(
-  "/delete/:id",
-  verifyToken,
-  authorizeRoles("admin", "superadmin"),
-  async (req, res) => {
-    try {
-      const { id } = req.params;
+router.delete("/delete/:id", verifyToken, staffOnly, async (req, res) => {
+  try {
+    const { id } = req.params;
 
-      // Check if customer exists
-      const customer = await Customer.findById(id);
-      if (!customer) {
-        return res.status(404).json({ message: "Customer not found" });
-      }
-
-      // Delete customer
-      const deletedCustomer = await Customer.findByIdAndDelete(id);
-      if (deletedCustomer) {
-        // Also delete associated chat
-        await Chat.deleteOne({ customerId: id });
-        //delete the image
-        const imagePath = deletedCustomer.productImage;
-        if (imagePath) {
-          try {
-            fs.unlinkSync(imagePath);
-          } catch (err) {
-            console.error(err);
-          }
-        }
-
-        console.log("Chat deleted for customer:", id);
-      }
-      res.status(200).json({
-        message: "Customer deleted successfully",
-        customer,
-      });
-    } catch (error) {
-      console.error(error);
-      res.status(500).json({ message: "Server error" });
+    // Check if customer exists
+    const customer = await Customer.findById(id);
+    if (!customer) {
+      return res.status(404).json({ message: "Customer not found" });
     }
-  },
-);
+
+    // Delete customer
+    const deletedCustomer = await Customer.findByIdAndDelete(id);
+    if (deletedCustomer) {
+      // Also delete associated chat
+      await Chat.deleteOne({ customerId: id });
+      //delete the image
+      const imagePath = deletedCustomer.productImage;
+      if (imagePath) {
+        try {
+          fs.unlinkSync(imagePath);
+        } catch (err) {
+          console.error(err);
+        }
+      }
+
+      console.log("Chat deleted for customer:", id);
+    }
+    res.status(200).json({
+      message: "Customer deleted successfully",
+      customer,
+    });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ message: "Server error" });
+  }
+});
 
 //update a customer
 router.put(

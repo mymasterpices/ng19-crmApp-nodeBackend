@@ -7,6 +7,7 @@ const fs = require("fs");
 const Sold = require("./soldSchema");
 const { verifyToken } = require("../../middleware/jwt");
 const authorizeRoles = require("../../middleware/checkRoles");
+const staffOnly = authorizeRoles("admin", "superadmin");
 
 const uploadPath = path.join("uploads", "sold");
 if (!fs.existsSync(uploadPath)) {
@@ -171,22 +172,17 @@ router.put("/update/:id", verifyToken, upload.any(), async (req, res) => {
 });
 
 // DELETE
-router.delete(
-  "/delete/:id",
-  verifyToken,
-  authorizeRoles("admin", "superadmin"),
-  async (req, res) => {
-    try {
-      const customer = await Sold.findByIdAndDelete(req.params.id);
-      if (!customer) {
-        return res.status(404).json({ message: "Customer not found" });
-      }
-      res.status(200).json({ message: "Customer deleted successfully" });
-    } catch (error) {
-      console.error(error);
-      res.status(500).json({ message: "Server error" });
+router.delete("/delete/:id", verifyToken, staffOnly, async (req, res) => {
+  try {
+    const customer = await Sold.findByIdAndDelete(req.params.id);
+    if (!customer) {
+      return res.status(404).json({ message: "Customer not found" });
     }
-  },
-);
+    res.status(200).json({ message: "Customer deleted successfully" });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ message: "Server error" });
+  }
+});
 
 module.exports = router;
