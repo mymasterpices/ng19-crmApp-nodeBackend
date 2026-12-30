@@ -18,10 +18,11 @@ const whatsappMessageSchema = new mongoose.Schema(
 
     documentRef: { type: String, trim: true, default: "" }, // invoice id / cart piece codes
     documentType: { type: String, default: "cart" },
-    filename: { type: String, required: true },
+    filename: { type: String, default: "" }, // empty for text-only alerts
     fileSize: { type: Number, default: 0 },
 
-    messageId: { type: String, default: null }, // wamid... returned by Meta
+    // wamid... returned by Meta. No default: the unique index below must skip failed messages
+    messageId: { type: String },
     mediaId: { type: String, default: null },
     sendMode: {
       type: String,

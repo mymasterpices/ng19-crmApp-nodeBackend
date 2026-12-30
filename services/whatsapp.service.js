@@ -216,6 +216,40 @@ async function sendTemplateDocument({
   }
 }
 
+/** Approved template with text only (no document). Works outside the 24-hour window. */
+async function sendTemplateText({
+  to,
+  templateName,
+  languageCode,
+  bodyParams = [],
+}) {
+  try {
+    const { http } = client();
+    const { data } = await http.post("/messages", {
+      messaging_product: "whatsapp",
+      recipient_type: "individual",
+      to,
+      type: "template",
+      template: {
+        name: templateName,
+        language: { code: languageCode },
+        components: [
+          {
+            type: "body",
+            parameters: bodyParams.map((text) => ({
+              type: "text",
+              text: String(text),
+            })),
+          },
+        ],
+      },
+    });
+    return { messageId: data?.messages?.[0]?.id };
+  } catch (err) {
+    throw toWhatsAppError(err);
+  }
+}
+
 /**
  * Upload the PDF, then send it.
  * 1) Tries a normal document message (free, but only inside the 24-hour window).
@@ -286,5 +320,6 @@ module.exports = {
   uploadMedia,
   sendDocumentMessage,
   sendTemplateDocument,
+  sendTemplateText,
   sendPdf,
 };

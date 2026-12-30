@@ -4,9 +4,12 @@ const router = express.Router();
 
 const CustomerCart = require("./customerCart.Schema");
 const authorizeRoles = require("../../middleware/checkRoles");
+const {
+  sendSelectionAlert,
+} = require("../../services/selectionAlert.service");
 
 // verifyToken is applied in app.js
-// const customerOnly = authorizeRoles("customer");
+const customerOnly = authorizeRoles("customer");
 const staffOnly = authorizeRoles("user", "admin", "superadmin");
 
 const MAX_ITEMS = 50;
@@ -34,6 +37,29 @@ const sendError = (res, error, message) => {
   });
 };
 
+// Text of the problem, or null when the list is fine
+const itemsProblem = (items) => {
+  if (!Array.isArray(items) || items.some((i) => !i || typeof i !== "object")) {
+    return "Items must be a list of products.";
+  }
+  if (items.length > MAX_ITEMS) {
+    return `A cart can have at most ${MAX_ITEMS} products.`;
+  }
+  return null;
+};
+
+// Update the open selection, or create a new one
+const saveSelection = async (user, items) => {
+  const last = await CustomerCart.findOne({ user }).sort({ createdAt: -1 });
+  const cart = last && !last.status ? last : new CustomerCart({ user });
+  cart.items = items;
+  cart.total = totalOf(cart.items);
+
+  // Already checked and nothing changed: no new notification
+  if (last?.status && keyOf(last.items) === keyOf(cart.items)) return last;
+  return cart.save();
+};
+
 // ---------------------- CUSTOMER ----------------------
 
 // POST /api/customer-cart   { items: savedItems }   (or savedItems itself)
@@ -45,19 +71,9 @@ router.post("/", async (req, res) => {
   try {
     // 1. Validate
     const items = Array.isArray(req.body) ? req.body : req.body?.items;
-    if (
-      !Array.isArray(items) ||
-      items.some((i) => !i || typeof i !== "object")
-    ) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Items must be a list of products." });
-    }
-    if (items.length > MAX_ITEMS) {
-      return res.status(400).json({
-        success: false,
-        message: `A cart can have at most ${MAX_ITEMS} products.`,
-      });
+    const problem = itemsProblem(items);
+    if (problem) {
+      return res.status(400).json({ success: false, message: problem });
     }
 
     const user = req.user.userId;
@@ -70,15 +86,8 @@ router.post("/", async (req, res) => {
         .json({ success: true, message: "Cart is empty.", id: null, total: 0 });
     }
 
-    // 3. Update the open selection, or create a new one
-    const last = await CustomerCart.findOne({ user }).sort({ createdAt: -1 });
-    let cart = last && !last.status ? last : new CustomerCart({ user });
-    cart.items = items;
-    cart.total = totalOf(cart.items);
-
-    // Already checked and nothing changed: no new notification
-    if (last?.status && keyOf(last.items) === keyOf(cart.items)) cart = last;
-    else await cart.save();
+    // 3. Save
+    const cart = await saveSelection(user, items);
 
     // 4. Response
     return res.status(200).json({
@@ -91,6 +100,58 @@ router.post("/", async (req, res) => {
     });
   } catch (error) {
     return sendError(res, error, "Failed to save the selection.");
+  }
+});
+
+// POST /api/customer-cart/send   { items: savedItems }
+// "Mark Selection" button: saves the selection and sends it to the admin on WhatsApp.
+// The same selection is sent only once; a changed selection is sent again.
+router.post("/send", customerOnly, async (req, res) => {
+  try {
+    const items = req.body?.items;
+    const problem = itemsProblem(items);
+    if (problem || items.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: problem || "Your cart is empty.",
+      });
+    }
+
+    const cart = await saveSelection(req.user.userId, items);
+
+    // Only one request can claim this selection, so a double click sends one message
+    const key = keyOf(cart.items);
+    const claim = await CustomerCart.updateOne(
+      { _id: cart._id, notifiedKey: { $ne: key } },
+      { $set: { notifiedKey: key } },
+      { timestamps: false },
+    );
+
+    if (claim.modifiedCount === 1) {
+      const sent = await sendSelectionAlert({
+        customerName: req.user.username,
+        items: cart.items,
+        total: cart.total,
+      });
+      // Nobody got it: allow another try
+      if (!sent) {
+        await CustomerCart.updateOne(
+          { _id: cart._id, notifiedKey: key },
+          { $set: { notifiedKey: "" } },
+          { timestamps: false },
+        );
+      }
+    }
+
+    // The selection is saved and on the CRM bell even if WhatsApp failed
+    return res.status(200).json({
+      success: true,
+      message: "Selection sent successfully.",
+      id: cart._id,
+      total: cart.total,
+    });
+  } catch (error) {
+    return sendError(res, error, "Failed to send the selection.");
   }
 });
 
