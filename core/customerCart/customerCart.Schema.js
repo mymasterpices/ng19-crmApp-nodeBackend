@@ -99,7 +99,7 @@ const customerCartSchema = new mongoose.Schema(
     status: { type: Boolean, default: false },
 
     // Selection that was last sent to the admin on WhatsApp (stops double messages)
-    notifiedKey: { type: String, default: "", select: false },
+    notifiedKey: { type: String },
   },
   {
     timestamps: true, // createdAt / updatedAt

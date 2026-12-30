@@ -105,7 +105,8 @@ router.post("/", async (req, res) => {
 
 // POST /api/customer-cart/send   { items: savedItems }
 // "Mark Selection" button: saves the selection and sends it to the admin on WhatsApp.
-// The same selection is sent only once; a changed selection is sent again.
+// Only a selection with status false is sent, and only once. A changed selection
+// becomes a new one (status false) and is sent again.
 router.post("/send", customerOnly, async (req, res) => {
   try {
     const items = req.body?.items;
@@ -119,10 +120,12 @@ router.post("/send", customerOnly, async (req, res) => {
 
     const cart = await saveSelection(req.user.userId, items);
 
-    // Only one request can claim this selection, so a double click sends one message
+    // WhatsApp goes out only for a new selection (status false), never for one the
+    // staff already checked (status true). Only one request can claim it, so a
+    // double click sends one message.
     const key = keyOf(cart.items);
     const claim = await CustomerCart.updateOne(
-      { _id: cart._id, notifiedKey: { $ne: key } },
+      { _id: cart._id, status: false, notifiedKey: { $ne: key } },
       { $set: { notifiedKey: key } },
       { timestamps: false },
     );
@@ -170,8 +173,8 @@ router.get("/mine", async (req, res) => {
 
 // ---------------------- SALES STAFF / ADMIN ----------------------
 
-// user -> customerName (login name)
-const withName = ({ user, ...cart }) => ({
+// user -> customerName (login name); notifiedKey is internal, so it is left out
+const withName = ({ user, notifiedKey, ...cart }) => ({
   ...cart,
   customerName: user?.username ?? "",
 });
