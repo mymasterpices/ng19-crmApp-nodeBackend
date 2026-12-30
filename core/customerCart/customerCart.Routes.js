@@ -4,9 +4,7 @@ const router = express.Router();
 
 const CustomerCart = require("./customerCart.Schema");
 const authorizeRoles = require("../../middleware/checkRoles");
-const {
-  sendSelectionAlert,
-} = require("../../services/selectionAlert.service");
+const { sendSelectionAlert } = require("../../services/selectionAlert.service");
 
 // verifyToken is applied in app.js
 const customerOnly = authorizeRoles("customer");
@@ -119,6 +117,11 @@ router.post("/send", customerOnly, async (req, res) => {
     }
 
     const cart = await saveSelection(req.user.userId, items);
+    const log = (text) =>
+      console.log(`[Selection] ${req.user.username} (${cart._id}): ${text}`);
+    log(
+      `Mark Selection pressed, ${cart.items.length} products, total ${cart.total}`,
+    );
 
     // WhatsApp goes out only for a new selection (status false), never for one the
     // staff already checked (status true). Only one request can claim it, so a
@@ -130,12 +133,20 @@ router.post("/send", customerOnly, async (req, res) => {
       { timestamps: false },
     );
 
+    let whatsapp; // what happened, also returned to the browser
     if (claim.modifiedCount === 1) {
       const sent = await sendSelectionAlert({
         customerName: req.user.username,
         items: cart.items,
         total: cart.total,
       });
+      whatsapp = sent ? "sent" : "failed";
+      log(
+        sent
+          ? `WhatsApp accepted ${sent} message(s)`
+          : "WhatsApp NOT sent, see the error above",
+      );
+
       // Nobody got it: allow another try
       if (!sent) {
         await CustomerCart.updateOne(
@@ -144,6 +155,12 @@ router.post("/send", customerOnly, async (req, res) => {
           { timestamps: false },
         );
       }
+    } else if (cart.status) {
+      whatsapp = "already-read";
+      log("WhatsApp skipped: staff already read this selection (status true)");
+    } else {
+      whatsapp = "already-sent";
+      log("WhatsApp skipped: this same selection was already sent");
     }
 
     // The selection is saved and on the CRM bell even if WhatsApp failed
@@ -152,6 +169,7 @@ router.post("/send", customerOnly, async (req, res) => {
       message: "Selection sent successfully.",
       id: cart._id,
       total: cart.total,
+      whatsapp,
     });
   } catch (error) {
     return sendError(res, error, "Failed to send the selection.");

@@ -226,7 +226,12 @@ function validSignature(req) {
 
 // Status updates: sent / delivered / read / failed
 webhookRouter.post("/", async (req, res) => {
-  if (!validSignature(req)) return res.sendStatus(401);
+  if (!validSignature(req)) {
+    console.error(
+      "WhatsApp webhook: signature not valid, check WHATSAPP_APP_SECRET in .env",
+    );
+    return res.sendStatus(401);
+  }
 
   try {
     const payload = JSON.parse(req.body.toString("utf8"));
@@ -234,6 +239,11 @@ webhookRouter.post("/", async (req, res) => {
     for (const entry of payload.entry ?? []) {
       for (const change of entry.changes ?? []) {
         for (const s of change.value?.statuses ?? []) {
+          const problem = s.errors?.[0];
+          console.log(
+            `WhatsApp message ${s.id} to ${s.recipient_id}: ${s.status}` +
+              (problem ? ` (${problem.code}: ${problem.title})` : ""),
+          );
           await WhatsAppMessage.applyStatus(
             s.id,
             s.status,

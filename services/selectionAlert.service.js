@@ -113,6 +113,9 @@ async function sendSelectionAlert({ customerName, items, total }) {
           ...values,
         });
         accepted = true;
+        console.log(
+          `Selection alert to ${to}: accepted by WhatsApp, message ${messageId}`,
+        );
         await WhatsAppMessage.create({ ...history, messageId });
       } catch (err) {
         console.error(
