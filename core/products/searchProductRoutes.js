@@ -327,6 +327,21 @@ router.get("/", async (req, res) => {
 // ---------------------- GATI EXTERNAL API (ERP) ----------------------
 const gati = require("../../services/gati.service");
 
+// Customers must never receive cost prices or the vendor name
+const PRIVATE_FIELD = /cost|vendor/i;
+const hidePrivate = (value) =>
+  Array.isArray(value)
+    ? value.map(hidePrivate)
+    : value && typeof value === "object"
+      ? Object.fromEntries(
+          Object.entries(value)
+            .filter(([key]) => !PRIVATE_FIELD.test(key))
+            .map(([key, v]) => [key, hidePrivate(v)]),
+        )
+      : value;
+const forUser = (req, products) =>
+  req.user?.role === "customer" ? hidePrivate(products) : products;
+
 function gatiError(res, error) {
   console.error("Gati API request failed:", {
     message: error.message,
@@ -418,7 +433,7 @@ router.get("/gati/:code", async (req, res) => {
     }
 
     if (p) {
-      return res.status(200).json({ status: true, data: [p] });
+      return res.status(200).json({ status: true, data: forUser(req, [p]) });
     }
 
     // nothing cached and Gati could not be reached → real error
@@ -443,11 +458,12 @@ router.get("/gati/:code", async (req, res) => {
 
 // Paged + filtered list
 // ?page=1&limit=20&category=&sub_category=&collection=&stone_type=&make=&avail=store|all
-//  &goldWt=5-10&diaWt=0.5-1&priceMin=&priceMax=&cNoMin=&cNoMax=&sort=best|price_asc|price_desc|new|wt
+//  &karat=18,22&goldWt=5-10&diaWt=0.5-1&priceMin=&priceMax=&cNoMin=&cNoMax=&sort=best|price_asc|price_desc|new|wt
 router.get("/gati", async (req, res) => {
   try {
     await gati.ensureFresh();
-    res.status(200).json(gati.query(req.query));
+    const result = gati.query(req.query);
+    res.status(200).json({ ...result, data: forUser(req, result.data) });
   } catch (e) {
     gatiError(res, e);
   }

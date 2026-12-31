@@ -224,6 +224,7 @@ function buildFacets(rows) {
     sub_categories: uniq((r) => r.p.sub_category),
     metals: uniq((r) => r.p.metal),
     purities: uniq((r) => (r.p.purity ? String(r.p.purity) : "")),
+    karats: uniq((r) => r.p.material), // 14, 18, 22 ... (customer catalogue)
     genders: uniq((r) => r.p.gender),
     collections: uniq((r) => r.p.collection),
     stone_types: uniq((r) => r.p.stone_type),
@@ -274,6 +275,7 @@ function query(q = {}) {
   const stoneType = lc(q.stone_type);
   const make = str(q.make);
   const showAll = q.avail === "all";
+  const karats = str(q.karat).split(",").map(Number).filter(Boolean); // ?karat=18,22
   const gold = rangeOf(q.goldWt);
   const dia = rangeOf(q.diaWt);
   const pMin = optNum(q.priceMin);
@@ -288,6 +290,7 @@ function query(q = {}) {
     if (collection && r.coll !== collection) return false;
     if (stoneType && r.stone !== stoneType) return false;
     if (make && r.make !== make) return false;
+    if (karats.length && !karats.includes(r.p.material)) return false;
     if (gold && (r.net < gold[0] || r.net > gold[1])) return false;
     if (dia && (r.dia < dia[0] || r.dia > dia[1])) return false;
     return true;
