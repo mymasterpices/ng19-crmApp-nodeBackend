@@ -4,7 +4,12 @@ const router = express.Router();
 
 const CustomerCart = require("./customerCart.Schema");
 const authorizeRoles = require("../../middleware/checkRoles");
-const { sendSelectionAlert } = require("../../services/selectionAlert.service");
+const {
+  keyOf,
+  autoAlertTime,
+  alertAdmin,
+  startAutoAlerts,
+} = require("./customerCart.alert");
 
 // verifyToken is applied in app.js
 const customerOnly = authorizeRoles("customer");
@@ -16,13 +21,6 @@ const MAX_ITEMS = 50;
 const totalOf = (items) =>
   Math.round(items.reduce((sum, i) => sum + (i.final_price || 0), 0) * 100) /
   100;
-
-// Same products at the same prices = same selection
-const keyOf = (items) =>
-  items
-    .map((i) => `${i.jewel_code}|${i.final_price}`)
-    .sort()
-    .join();
 
 const sendError = (res, error, message) => {
   console.error("Customer cart error:", error);
@@ -50,11 +48,15 @@ const itemsProblem = (items) => {
 const saveSelection = async (user, items) => {
   const last = await CustomerCart.findOne({ user }).sort({ createdAt: -1 });
   const cart = last && !last.status ? last : new CustomerCart({ user });
+  const before = keyOf(cart.items);
   cart.items = items;
   cart.total = totalOf(cart.items);
 
   // Already checked and nothing changed: no new notification
   if (last?.status && keyOf(last.items) === keyOf(cart.items)) return last;
+
+  // Changed: the 1 hour waiting time for the automatic message starts again
+  if (keyOf(cart.items) !== before) cart.nextAlertAt = autoAlertTime();
   return cart.save();
 };
 
@@ -117,51 +119,10 @@ router.post("/send", customerOnly, async (req, res) => {
     }
 
     const cart = await saveSelection(req.user.userId, items);
-    const log = (text) =>
-      console.log(`[Selection] ${req.user.username} (${cart._id}): ${text}`);
-    log(
-      `Mark Selection pressed, ${cart.items.length} products, total ${cart.total}`,
+    console.log(
+      `[Selection] ${req.user.username} (${cart._id}): Mark Selection pressed, ${cart.items.length} products, total ${cart.total}`,
     );
-
-    // WhatsApp goes out only for a new selection (status false), never for one the
-    // staff already checked (status true). Only one request can claim it, so a
-    // double click sends one message.
-    const key = keyOf(cart.items);
-    const claim = await CustomerCart.updateOne(
-      { _id: cart._id, status: false, notifiedKey: { $ne: key } },
-      { $set: { notifiedKey: key } },
-      { timestamps: false },
-    );
-
-    let whatsapp; // what happened, also returned to the browser
-    if (claim.modifiedCount === 1) {
-      const sent = await sendSelectionAlert({
-        customerName: req.user.username,
-        items: cart.items,
-        total: cart.total,
-      });
-      whatsapp = sent ? "sent" : "failed";
-      log(
-        sent
-          ? `WhatsApp accepted ${sent} message(s)`
-          : "WhatsApp NOT sent, see the error above",
-      );
-
-      // Nobody got it: allow another try
-      if (!sent) {
-        await CustomerCart.updateOne(
-          { _id: cart._id, notifiedKey: key },
-          { $set: { notifiedKey: "" } },
-          { timestamps: false },
-        );
-      }
-    } else if (cart.status) {
-      whatsapp = "already-read";
-      log("WhatsApp skipped: staff already read this selection (status true)");
-    } else {
-      whatsapp = "already-sent";
-      log("WhatsApp skipped: this same selection was already sent");
-    }
+    const whatsapp = await alertAdmin(cart, req.user.username);
 
     // The selection is saved and on the CRM bell even if WhatsApp failed
     return res.status(200).json({
@@ -191,8 +152,8 @@ router.get("/mine", async (req, res) => {
 
 // ---------------------- SALES STAFF / ADMIN ----------------------
 
-// user -> customerName (login name); notifiedKey is internal, so it is left out
-const withName = ({ user, notifiedKey, ...cart }) => ({
+// user -> customerName (login name); the WhatsApp fields are internal, so left out
+const withName = ({ user, notifiedKey, nextAlertAt, ...cart }) => ({
   ...cart,
   customerName: user?.username ?? "",
 });
@@ -261,7 +222,8 @@ router.patch("/:id/status", staffOnly, async (req, res) => {
     }
     const cart = await CustomerCart.findByIdAndUpdate(
       req.params.id,
-      { $set: { status } },
+      // read by the staff: the automatic message is not needed any more
+      { $set: { status }, ...(status && { $unset: { nextAlertAt: 1 } }) },
       { returnDocument: "after", timestamps: false }, // keep the selection time
     ).lean();
     if (!cart) {
@@ -300,5 +262,8 @@ router.delete(
     }
   },
 );
+
+// WhatsApp to the admin 1 hour after the last change
+startAutoAlerts();
 
 module.exports = router;

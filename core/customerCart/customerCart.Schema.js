@@ -100,6 +100,9 @@ const customerCartSchema = new mongoose.Schema(
 
     // Selection that was last sent to the admin on WhatsApp (stops double messages)
     notifiedKey: { type: String },
+
+    // Time of the automatic WhatsApp message (removed when it is sent or read)
+    nextAlertAt: { type: Date },
   },
   {
     timestamps: true, // createdAt / updatedAt
