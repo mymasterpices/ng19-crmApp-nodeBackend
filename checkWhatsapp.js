@@ -17,6 +17,7 @@ const asText = (text) => ({ type: "text", text });
 
 // The same values the app sends, with sample data
 const sample = templateValues({
+  selectionId: "000000000000000000000000", // sample: the link opens the page, not a selection
   customerName: "Test customer",
   items: [{ jewel_code: "DN00272", product_category: "Diamond Necklace" }],
   total: 100000,
@@ -38,10 +39,10 @@ const FIX = {
   131042:
     "There is a payment problem in your WhatsApp Business account. Check the payment method.",
   132000:
-    "The template must have 1 value in the header (customer) and 2 in the body (products, total).",
+    "The template must have 1 value in the header (customer) and 3 in the body (products, total, selection id).",
   132001:
     "The template is not approved yet, or its name or language is different from .env (en and en_US are not the same).",
-  132012: "The template must use number values {{1}} {{2}}, not names.",
+  132012: "The template must use number values {{1}} {{2}} {{3}}, not names.",
   132015: "The template is paused by Meta.",
   133010: "The business phone number is not registered with the Cloud API.",
 };
@@ -141,9 +142,9 @@ async function checkTemplates(lang) {
             exact.components?.find((c) => c.type === type)?.text || "";
           return new Set(text.match(/{{\s*\w+\s*}}/g) || []).size;
         };
-        if (count("HEADER") !== 1 || count("BODY") !== 2) {
+        if (count("HEADER") !== 1 || count("BODY") !== 3) {
           bad(
-            `The template must have 1 value in the header (customer) and 2 in the body (products, total). It has ${count("HEADER")} and ${count("BODY")}.`,
+            `The template must have 1 value in the header (customer) and 3 in the body (products, total, selection id). It has ${count("HEADER")} and ${count("BODY")}.`,
           );
         } else ok(`"${name}" (${lang}) is approved and correct`);
       }

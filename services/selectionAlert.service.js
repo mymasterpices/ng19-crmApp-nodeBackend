@@ -3,13 +3,18 @@
 //
 // .env
 //   WHATSAPP_ADMIN_NUMBERS=919876543210,919812345678   <- who gets the alert
-//   WHATSAPP_SELECTION_TEMPLATE=new_selection_from_1   <- approved template name
+//   WHATSAPP_SELECTION_TEMPLATE=new_selection_with_link <- approved template name
 //   WHATSAPP_SELECTION_TEMPLATE_LANG=en_GB             <- language of that template
 //
 // The template must look like this:
 //   Header:  New selection from {{1}}.        {{1}} = customer name
 //   Body:    Products: {{1}}                  {{1}} = products
 //            Total value: ₹{{2}}              {{2}} = total value
+//            Open selection: https://crm.jools.in/products/customer-selections?id={{3}}
+//                                             {{3}} = selection id
+//            Please contact the customer.     (the body can not end with a value)
+//
+// Only the id is sent, not the full link: WhatsApp can refuse a link inside a value.
 
 const whatsapp = require("./whatsapp.service");
 const WhatsAppMessage = require("../models/whatsapp.model");
@@ -61,11 +66,11 @@ function productList(items) {
 const inr = (value) => Math.round(value || 0).toLocaleString("en-IN");
 
 /** The values of the template, in the order shown at the top of this file */
-function templateValues({ customerName, items, total }) {
+function templateValues({ selectionId, customerName, items, total }) {
   return {
     // WhatsApp allows 60 characters in the whole header
     headerParams: [(titleCase(customerName) || "Customer").slice(0, 40)],
-    bodyParams: [productList(items), inr(total)],
+    bodyParams: [productList(items), inr(total), String(selectionId)],
   };
 }
 
@@ -74,7 +79,7 @@ function templateValues({ customerName, items, total }) {
  * Returns how many messages WhatsApp accepted. Never throws: a WhatsApp problem
  * must not stop the customer's selection from being saved.
  */
-async function sendSelectionAlert({ customerName, items, total }) {
+async function sendSelectionAlert({ selectionId, customerName, items, total }) {
   const numbers = adminNumbers();
   const templateName = (process.env.WHATSAPP_SELECTION_TEMPLATE || "").trim();
   if (!numbers.length || !templateName) {
@@ -90,7 +95,7 @@ async function sendSelectionAlert({ customerName, items, total }) {
     "en"
   ).trim();
 
-  const values = templateValues({ customerName, items, total });
+  const values = templateValues({ selectionId, customerName, items, total });
 
   const results = await Promise.all(
     numbers.map(async (to) => {

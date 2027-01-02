@@ -52,6 +52,7 @@ async function alertAdmin(cart, customerName) {
   }
 
   const sent = await sendSelectionAlert({
+    selectionId: cart._id,
     customerName,
     items: cart.items,
     total: cart.total,
