@@ -193,6 +193,8 @@ function buildRow(lines) {
     price: (materialValue + makingValue) * (1 + GST_RATE),
     net: p.net_wt,
     dia: sum(diamonds, "diamond_weight"),
+    stoneWt: sum(stones, "stone_weight"),
+    metal: lc(p.metal),
     make,
     status,
     added: Date.parse(r.make_date || "") || 0,
@@ -214,6 +216,22 @@ function groupAndMap(lines) {
   return [...groups.values()].map(buildRow);
 }
 
+// Lowest and highest values of the pieces in store, for the range sliders
+function buildRanges(rows) {
+  const inStore = rows.filter((r) => r.status === "In store");
+  const max = (key) => inStore.reduce((m, r) => Math.max(m, r[key]), 0);
+  const minPrice = inStore.reduce((m, r) => Math.min(m, r.price), Infinity);
+  return {
+    price: {
+      min: inStore.length ? Math.floor(minPrice / 1000) * 1000 : 0,
+      max: Math.ceil(max("price") / 1000) * 1000,
+    },
+    metalWt: { min: 0, max: Math.ceil(max("net")) },
+    diamondWt: { min: 0, max: Math.ceil(max("dia")) },
+    stoneWt: { min: 0, max: Math.ceil(max("stoneWt")) },
+  };
+}
+
 function buildFacets(rows) {
   const uniq = (fn) =>
     [...new Set(rows.map(fn).filter(Boolean))].sort((a, b) =>
@@ -228,6 +246,7 @@ function buildFacets(rows) {
     genders: uniq((r) => r.p.gender),
     collections: uniq((r) => r.p.collection),
     stone_types: uniq((r) => r.p.stone_type),
+    ranges: buildRanges(rows),
   };
 }
 
@@ -278,6 +297,8 @@ function query(q = {}) {
   const karats = str(q.karat).split(",").map(Number).filter(Boolean); // ?karat=18,22
   const gold = rangeOf(q.goldWt);
   const dia = rangeOf(q.diaWt);
+  const stoneWt = rangeOf(q.stoneWt);
+  const metals = lc(q.metal).split(",").filter(Boolean); // ?metal=White,Yellow
   const pMin = optNum(q.priceMin);
   const pMax = optNum(q.priceMax);
 
@@ -293,6 +314,9 @@ function query(q = {}) {
     if (karats.length && !karats.includes(r.p.material)) return false;
     if (gold && (r.net < gold[0] || r.net > gold[1])) return false;
     if (dia && (r.dia < dia[0] || r.dia > dia[1])) return false;
+    if (stoneWt && (r.stoneWt < stoneWt[0] || r.stoneWt > stoneWt[1]))
+      return false;
+    if (metals.length && !metals.includes(r.metal)) return false;
     return true;
   });
 
